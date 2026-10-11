@@ -531,6 +531,7 @@ import {
 import ContextMenu from '@/components/ContextMenu.vue';
 import iconLogo from '@/assets/images/icon.png';
 import { useFileMenuItems } from '@/common/fileMenu';
+import { refreshContextFileFaces } from '@/common/personFaces';
 
 const Video = defineAsyncComponent(() => import('@/components/Video.vue'));
 
@@ -1267,13 +1268,15 @@ function handleMouseLeave() {
   isHoverBottom.value = false;
 }
 
-function handleContextMenu(e: MouseEvent) {
+async function handleContextMenu(e: MouseEvent) {
   e.stopPropagation();
   if (props.mode === 2) {
     emit('context-menu', e);
     return;
   }
-  contextMenuRef.value?.open(e.clientX, e.clientY, e);
+  if (!contextMenuRef.value) return;
+  await refreshContextFileFaces(Number(props.file?.id || 0));
+  contextMenuRef.value.open(e.clientX, e.clientY, e);
 }
 
 function handleBackgroundContextMenu(e: MouseEvent) {

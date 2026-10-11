@@ -322,6 +322,9 @@ import { isWin, isMac, isLinux, extractFileName, formatSelectionDialogHeader, ge
 import { getShortcutLabel, matchesShortcut, ShortcutActionId, ShortcutPlatform, VIEW_BACKGROUND_SHORTCUTS } from '@/common/shortcuts';
 import { createMetadataSyncTracker, getMatchingPaneFileInfo } from '@/common/metadataSync';
 import { handleVideoPlaybackShortcut, handleVideoEscapeShortcut, handleVideoSeekShortcut } from '@/common/video';
+import { notifyPersonsChanged } from '@/common/personEvents';
+import { runPersonFaceMenuAction } from '@/common/personFaces';
+
 import {
   batchDeleteFiles,
   getFileCollections,
@@ -2497,6 +2500,18 @@ const handleItemAction = async (payload: { action: string }) => {
     case 'copy-to-folder':
       await transferFileToFolder(pane, 'copy');
       break;
+    case 'face-not-this-person':
+    case 'face-toggle-lock':
+    case 'set-person-cover': {
+      const outcome = await runPersonFaceMenuAction(payload.action, Number(activeFileId.value || 0), t);
+      if (outcome.done) {
+        // the people sidebar lives in the main window, which reloads on this message
+        notifyPersonsChanged();
+        emit('message-from-image-viewer', { message: 'persons-changed', reload: outcome.reload });
+      }
+      break;
+    }
+
     default:
       runInMainWindow(payload.action);
       break;
