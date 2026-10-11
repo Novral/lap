@@ -163,6 +163,15 @@
     @ok="onResetFacesConfirm"
     @cancel="showResetFacesMsgbox = false"
   />
+
+  <!-- Merge person: pick the target person to merge the selected one into -->
+  <MergePersonDialog
+    v-if="showMergePersonDialog && selectedPerson"
+    :source-persons="[selectedPerson]"
+    position-key="MergePersonDialog"
+    @applied="onMergePersonApplied"
+    @cancel="showMergePersonDialog = false"
+  />
 </template>
 
 <script setup lang="ts">
@@ -171,7 +180,7 @@ import PanelHeader from '@/components/PanelHeader.vue';
 import { ref, onMounted, onUnmounted, computed, nextTick, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { config, libConfig } from '@/common/config';
-import { getPersonsPage, renamePerson, deletePerson, indexFaces, cancelFaceIndex, isFaceIndexing, listenFaceIndexProgress, listenFaceIndexFinished, listenClusterProgress, resetFaces, getFaceStats } from '@/common/api';
+import { getPersonsPage, renamePerson, deletePerson, indexFaces, cancelFaceIndex, isFaceIndexing, listenFaceIndexProgress, listenFaceIndexFinished, listenClusterProgress, resetFaces, getFaceStats, mergePersons } from '@/common/api';
 import { useLibraryChangeRefresh } from '@/composables/useLibraryChangeRefresh';
 import { SIDEBAR, PERSON_PAGE_SIZE } from '@/common/constants';
 import { 
@@ -182,10 +191,13 @@ import {
   IconRestore,
   IconUpdate,
   IconClose,
+  IconMerge,
+  IconTrash,
 } from '@/common/icons';
 
 import ContextMenu from '@/components/ContextMenu.vue';
 import MessageBox from '@/components/MessageBox.vue';
+import MergePersonDialog from '@/components/MergePersonDialog.vue';
 import SortMenuButton from '@/components/SortMenuButton.vue';
 
 const props = defineProps({
@@ -288,6 +300,7 @@ const personPanelMenuItems = computed(() => [
 // message boxes
 const showDeletePersonMsgbox = ref(false);
 const showResetFacesMsgbox = ref(false);
+const showMergePersonDialog = ref(false);
 
 // more menuitems
 const getMoreMenuItems = () => [
@@ -298,8 +311,17 @@ const getMoreMenuItems = () => [
   },
   { label: "-", action: null },
   {
-    label: t('menu.album.remove'),
-    icon: IconRemove,
+    label: localeMsg.value.person?.merge?.menu || 'Merge into…',
+    icon: IconMerge,
+    action: () => {
+      if (!selectedPerson.value) return;
+      showMergePersonDialog.value = true;
+    },
+  },
+  { label: "-", action: null },
+  {
+    label: localeMsg.value.menu?.person?.delete || 'Delete',
+    icon: IconTrash,
     action: () => {
       showDeletePersonMsgbox.value = true;
     },
@@ -475,6 +497,23 @@ function cancelRenamePerson() {
     selectedPerson.value.name = originalPersonName.value;
   }
   isRenamingPerson.value = false;
+}
+
+// The merge dialog already performed the merge; refresh and keep the target selected.
+async function onMergePersonApplied(result: any) {
+  showMergePersonDialog.value = false;
+  const targetId = result?.target_person_id ?? null;
+  await loadPersons();
+  // The source person is gone; select the person it was merged into.
+  const next = (targetId !== null && allPersons.value.find(p => p.id === targetId)) || allPersons.value[0] || null;
+  if (next) {
+    selectPerson(next);
+  } else {
+    selectedPerson.value = null;
+    if (libConfig.person) {
+      libConfig.person.id = null;
+    }
+  }
 }
 
 async function clickDeletePerson() {

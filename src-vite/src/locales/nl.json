@@ -771,6 +771,7 @@
     "person": {
       "index_faces": "Gezichten indexeren",
       "reset_index": "Index resetten",
+      "merge": "Samenvoegen met…",
       "unnamed": "Naamloze persoon",
       "search": "Personen zoeken"
     },
@@ -786,6 +787,15 @@
       "tag": "Tags...",
       "collection": "Collecties...",
       "rotate": "Weergave draaien"
+    }
+  },
+  "person": {
+    "merge": {
+      "title": "Persoon samenvoegen",
+      "hint": "Alle gezichten van ‘{name}’ worden samengevoegd met de hieronder geselecteerde persoon, daarna wordt ‘{name}’ verwijderd.",
+      "hint_many": "Alle gezichten van {count} personen worden samengevoegd met de hieronder geselecteerde persoon, daarna worden deze {count} personen verwijderd.",
+      "ok": "Samenvoegen",
+      "failed": "Personen samenvoegen mislukt"
     }
   },
   "msgbox": {

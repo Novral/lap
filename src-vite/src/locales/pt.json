@@ -771,6 +771,7 @@
     "person": {
       "index_faces": "Indexar rostos",
       "reset_index": "Redefinir índice",
+      "merge": "Mesclar com…",
       "unnamed": "Pessoa sem nome",
       "search": "Pesquisar pessoas"
     },
@@ -786,6 +787,15 @@
       "tag": "Tags...",
       "collection": "Coleções...",
       "rotate": "Girar visualização"
+    }
+  },
+  "person": {
+    "merge": {
+      "title": "Mesclar pessoa",
+      "hint": "Todos os rostos de “{name}” serão mesclados com a pessoa selecionada abaixo e, em seguida, “{name}” será excluída.",
+      "hint_many": "Todos os rostos de {count} pessoas serão mesclados com a pessoa selecionada abaixo e, em seguida, essas {count} pessoas serão excluídas.",
+      "ok": "Mesclar",
+      "failed": "Falha ao mesclar pessoas"
     }
   },
   "msgbox": {

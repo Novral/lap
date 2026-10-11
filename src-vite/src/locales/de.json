@@ -771,6 +771,7 @@
     "person": {
       "index_faces": "Gesichter indexieren",
       "reset_index": "Index zurücksetzen",
+      "merge": "Zusammenführen mit…",
       "unnamed": "Unbenannte Person",
       "search": "Personen suchen"
     },
@@ -786,6 +787,15 @@
       "tag": "Tags...",
       "collection": "Sammlungen...",
       "rotate": "Ansicht drehen"
+    }
+  },
+  "person": {
+    "merge": {
+      "title": "Person zusammenführen",
+      "hint": "Alle Gesichter von „{name}“ werden in die unten ausgewählte Person übernommen, danach wird „{name}“ gelöscht.",
+      "hint_many": "Alle Gesichter von {count} Personen werden in die unten ausgewählte Person übernommen, danach werden diese {count} Personen gelöscht.",
+      "ok": "Zusammenführen",
+      "failed": "Personen konnten nicht zusammengeführt werden"
     }
   },
   "msgbox": {

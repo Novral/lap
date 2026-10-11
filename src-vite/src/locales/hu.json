@@ -771,6 +771,7 @@
     "person": {
       "index_faces": "Arcok indexelése",
       "reset_index": "Index alaphelyzetbe állítása",
+      "merge": "Egyesítés ezzel…",
       "unnamed": "Névtelen személy",
       "search": "Személyek keresése"
     },
@@ -786,6 +787,15 @@
       "tag": "Címkék...",
       "collection": "Gyűjtemények...",
       "rotate": "Nézet elforgatása"
+    }
+  },
+  "person": {
+    "merge": {
+      "title": "Személy egyesítése",
+      "hint": "„{name}” összes arca a lent kiválasztott szémélybe kerül, majd „{name}” törlődik.",
+      "hint_many": "{count} szémély összes arca a lent kiválasztott szémélybe kerül, majd ez a {count} szémély törlődik.",
+      "ok": "Egyesítés",
+      "failed": "Nem sikerült a személyek egyesítése"
     }
   },
   "msgbox": {

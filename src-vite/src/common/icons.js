@@ -75,6 +75,7 @@ export { default as IconFolders } from '@/assets/icons/folders.svg';
 export { default as IconLibraryAdd } from '@/assets/icons/library-add.svg';
 export { default as IconLibraryRemove } from '@/assets/icons/library-remove.svg';
 export { default as IconMoveTo } from '@/assets/icons/move-to.svg';
+export { default as IconMerge } from '@/assets/icons/merge.svg';
 export { default as IconNewFolder } from '@/assets/icons/folder-plus.svg';
 export { default as IconRename } from '@/assets/icons/rename.svg';
 export { default as IconTrash } from '@/assets/icons/trash.svg';

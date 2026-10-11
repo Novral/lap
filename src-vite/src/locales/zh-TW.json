@@ -810,6 +810,7 @@
     "person": {
       "index_faces": "建立人臉索引",
       "reset_index": "重設索引",
+      "merge": "合併至…",
       "unnamed": "未命名人物",
       "search": "搜尋人物"
     },
@@ -825,6 +826,15 @@
       "tag": "標籤...",
       "collection": "收藏...",
       "rotate": "旋轉檢視"
+    }
+  },
+  "person": {
+    "merge": {
+      "title": "合併人物",
+      "hint": "「{name}」的所有面孔將併入下方所選中的人物，「{name}」隨後會被刪除。",
+      "hint_many": "{count} 個人物的所有面孔將併入下方所選中的人物，這 {count} 個人物隨後會被刪除。",
+      "ok": "合併",
+      "failed": "合併人物失敗"
     }
   },
   "msgbox": {
