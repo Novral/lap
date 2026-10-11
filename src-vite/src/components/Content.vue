@@ -1256,6 +1256,14 @@ watch([personSelectionActive, selectedFilesVersion], () => {
   void refreshPersonSelectionFaces();
 });
 
+// A merge can put faces on the person this list is filtered by without changing its id, so
+// the list has to be told to load again explicitly.
+function onPersonContentChanged() {
+  if (config.main.sidebarIndex === SIDEBAR.PERSON) void updateContent(true);
+}
+onMounted(() => window.addEventListener(PERSON_CONTENT_CHANGED, onPersonContentChanged));
+onBeforeUnmount(() => window.removeEventListener(PERSON_CONTENT_CHANGED, onPersonContentChanged));
+
 // Move the browsed person's faces out of the selected photos into a new person.
 async function splitPersonFromSelection() {
   const personId = Number(libConfig.person?.id || 0);
