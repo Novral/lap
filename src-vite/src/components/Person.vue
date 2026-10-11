@@ -186,7 +186,7 @@
   <!-- Merge person: pick the target person to merge the selected one into -->
   <MergePersonDialog
     v-if="showMergePersonDialog && selectedPerson"
-    :source-persons="[selectedPerson]"
+    :keep-person="selectedPerson"
     position-key="MergePersonDialog"
     @applied="onMergePersonApplied"
     @cancel="showMergePersonDialog = false"
@@ -223,7 +223,7 @@ import ContextMenu from '@/components/ContextMenu.vue';
 import MessageBox from '@/components/MessageBox.vue';
 import MergePersonDialog from '@/components/MergePersonDialog.vue';
 import SortMenuButton from '@/components/SortMenuButton.vue';
-import { PERSONS_CHANGED } from '@/common/personEvents';
+import { PERSONS_CHANGED, notifyPersonContentChanged } from '@/common/personEvents';
 import {
   autoPersonNameIndex,
   canonicalPersonName,
@@ -370,7 +370,7 @@ const getMoreMenuItems = () => [
   },
   { label: "-", action: null },
   {
-    label: localeMsg.value.menu?.person?.merge || 'Merge into…',
+    label: localeMsg.value.menu?.person?.merge || 'Merge other people…',
     icon: IconMerge,
     action: () => {
       if (!selectedPerson.value) return;
@@ -599,6 +599,9 @@ async function onMergePersonApplied(result: any) {
   showMergePersonDialog.value = false;
   const targetId = result?.target_person_id ?? null;
   await loadPersons();
+  // The person that survived keeps its id, so nothing else would reload the file list it
+  // is filtering - even though it just gained every face that was merged into it.
+  notifyPersonContentChanged();
   // The source person is gone; select the person it was merged into.
   const next = (targetId !== null && allPersons.value.find(p => p.id === targetId)) || allPersons.value[0] || null;
   if (next) {
