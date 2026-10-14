@@ -816,6 +816,8 @@
       "clear_history": "Clear search history"
     },
     "person": {
+      "pin": "Pin to top",
+      "unpin": "Unpin",
       "index_faces": "Index faces",
       "reset_index": "Reset index",
       "rename": "Rename",

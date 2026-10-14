@@ -10032,6 +10032,8 @@ pub struct Person {
     pub face_count: i64,
     /// How many of those faces are locked, i.e. protected from re-clustering.
     pub locked_faces: i64,
+    /// Zero for unpinned persons; larger values were pinned more recently.
+    pub pin_order: i64,
 }
 
 /// Outcome of [`Person::delete`], so callers can report what happened to the person's
@@ -10078,15 +10080,19 @@ impl Person {
     /// Optimized: single query, no runtime image processing
     pub fn get_all(sort: i64) -> Result<Vec<Self>, String> {
         let conn = open_conn()?;
+        Self::get_all_on(&conn, sort)
+    }
 
+    fn get_all_on(conn: &Connection, sort: i64) -> Result<Vec<Self>, String> {
         // Single query with JOIN for count, directly fetch pre-stored thumbnail
         let query = "
             SELECT p.id, p.name, COUNT(f.id) as count, p.thumbnail,
-                   COUNT(f.id) as face_count, COALESCE(SUM(f.locked), 0) as locked_faces
+                   COUNT(f.id) as face_count, COALESCE(SUM(f.locked), 0) as locked_faces,
+                   p.pin_order
             FROM persons p
             LEFT JOIN faces f ON f.person_id = p.id
             GROUP BY p.id
-            ORDER BY {order_clause}
+            ORDER BY p.pin_order DESC, {order_clause}, p.id ASC
         ";
         let order_clause = match sort {
             1 => "p.name DESC",
@@ -10110,6 +10116,7 @@ impl Person {
                     thumbnail,
                     face_count: row.get(4)?,
                     locked_faces: row.get(5)?,
+                    pin_order: row.get(6)?,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -10165,6 +10172,10 @@ impl Person {
 
     pub fn get_page(request: &PersonPageRequest) -> Result<PersonPage, String> {
         let conn = open_conn()?;
+        Self::get_page_on(&conn, request)
+    }
+
+    fn get_page_on(conn: &Connection, request: &PersonPageRequest) -> Result<PersonPage, String> {
         let limit = request.limit.clamp(1, 100);
         let search = request.search.trim();
         let search_pattern = format!(
@@ -10233,14 +10244,15 @@ impl Person {
         };
         let query = format!(
             "SELECT p.id, p.name, COUNT(DISTINCT a.id) as count, p.thumbnail,
-                    COUNT(f.id) as face_count, COALESCE(SUM(f.locked), 0) as locked_faces
+                    COUNT(f.id) as face_count, COALESCE(SUM(f.locked), 0) as locked_faces,
+                    p.pin_order
              FROM persons p
              JOIN faces f ON f.person_id = p.id
              JOIN afiles a ON a.id = f.file_id
              JOIN afolders b ON b.id = a.folder_id
              WHERE (?1 = '' OR COALESCE(p.name, '') LIKE ?2 ESCAPE '\\' COLLATE NOCASE){}
              GROUP BY p.id
-             ORDER BY {order_clause}
+             ORDER BY p.pin_order DESC, {order_clause}
              LIMIT ?3 OFFSET ?4",
             visible_file_conditions,
         );
@@ -10257,6 +10269,7 @@ impl Person {
                         .map(|data| general_purpose::STANDARD.encode(data)),
                     face_count: row.get(4)?,
                     locked_faces: row.get(5)?,
+                    pin_order: row.get(6)?,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -10867,6 +10880,28 @@ impl Person {
             let _ = Self::refresh_thumbnail_on(&conn, person_id);
         }
         Ok(result)
+    }
+
+    /// Pin a person ahead of earlier pins, or restore their normal sort position.
+    pub fn set_pinned(person_id: i64, pinned: bool) -> Result<usize, String> {
+        let conn = open_conn()?;
+        Self::set_pinned_on(&conn, person_id, pinned)
+    }
+
+    fn set_pinned_on(conn: &Connection, person_id: i64, pinned: bool) -> Result<usize, String> {
+        // Assign the next rank in the same write statement, including rapid successive pins.
+        let changed = conn
+            .execute(
+                "UPDATE persons SET pin_order = CASE WHEN ?1 THEN
+                     (SELECT COALESCE(MAX(pin_order), 0) + 1 FROM persons)
+                 ELSE 0 END WHERE id = ?2",
+                params![pinned, person_id],
+            )
+            .map_err(|e| e.to_string())?;
+        if changed == 0 {
+            return Err(format!("Person {} does not exist", person_id));
+        }
+        Ok(changed)
     }
 
     /// Lock or unlock every face of a person ("锁定人物" / "解锁人物").
@@ -12463,6 +12498,7 @@ fn create_db_internal() -> Result<(), String> {
             name TEXT,
             cover_face_id INTEGER,
             thumbnail BLOB,
+            pin_order INTEGER NOT NULL DEFAULT 0,
             created_at INTEGER
         )",
         [],
@@ -12471,6 +12507,11 @@ fn create_db_internal() -> Result<(), String> {
 
     // Migration: add thumbnail column if not exists (for existing databases)
     let _ = conn.execute("ALTER TABLE persons ADD COLUMN thumbnail BLOB", []);
+    // Existing persons keep their normal sort order until explicitly pinned.
+    let _ = conn.execute(
+        "ALTER TABLE persons ADD COLUMN pin_order INTEGER NOT NULL DEFAULT 0",
+        [],
+    );
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_persons_name ON persons(name)",
         [],
@@ -13445,7 +13486,8 @@ mod batch_rename_tests {
         conn.execute_batch(
             "CREATE TABLE persons (
                  id INTEGER PRIMARY KEY AUTOINCREMENT,
-                 name TEXT, cover_face_id INTEGER, thumbnail BLOB, created_at INTEGER
+                 name TEXT, cover_face_id INTEGER, thumbnail BLOB,
+                 pin_order INTEGER NOT NULL DEFAULT 0, created_at INTEGER
              );
              CREATE TABLE faces (
                  id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -13472,6 +13514,177 @@ mod batch_rename_tests {
         conn.prepare("SELECT name, name_pinyin, rating FROM afiles ORDER BY id").unwrap()
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).unwrap()
             .collect::<Result<_, _>>().unwrap()
+    fn person_ids(conn: &Connection) -> Vec<i64> {
+        let mut stmt = conn.prepare("SELECT id FROM persons ORDER BY id").unwrap();
+        let ids = stmt
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<Vec<i64>, _>>()
+            .unwrap();
+        ids
+    }
+
+    fn ordered_person_ids(conn: &Connection, sort: i64) -> Vec<i64> {
+        Person::get_all_on(conn, sort)
+            .unwrap()
+            .into_iter()
+            .map(|person| person.id)
+            .collect()
+    }
+
+    #[test]
+    fn person_pins_are_newest_first_in_every_sort() {
+        let conn = fixture();
+        Person::set_pinned_on(&conn, 3, true).unwrap();
+        Person::set_pinned_on(&conn, 2, true).unwrap();
+        for (sort, expected) in [
+            (0, vec![2, 3, 1, 4]),
+            (1, vec![2, 3, 4, 1]),
+            (2, vec![2, 3, 4, 1]),
+            (3, vec![2, 3, 1, 4]),
+        ] {
+            assert_eq!(ordered_person_ids(&conn, sort), expected);
+        }
+        let persons = Person::get_all_on(&conn, 0).unwrap();
+        assert!(persons[0].pin_order > persons[1].pin_order);
+        assert!(persons[1].pin_order > 0);
+        assert_eq!(persons[2].pin_order, 0);
+    }
+
+    #[test]
+    fn person_unpin_restores_sort_and_repin_moves_to_front() {
+        let conn = fixture();
+        let original = ordered_person_ids(&conn, 0);
+        Person::set_pinned_on(&conn, 1, true).unwrap();
+        Person::set_pinned_on(&conn, 3, true).unwrap();
+        assert_eq!(ordered_person_ids(&conn, 0), vec![3, 1, 2, 4]);
+
+        Person::set_pinned_on(&conn, 1, false).unwrap();
+        assert_eq!(ordered_person_ids(&conn, 0), vec![3, 2, 1, 4]);
+        Person::set_pinned_on(&conn, 1, true).unwrap();
+        assert_eq!(ordered_person_ids(&conn, 0), vec![1, 3, 2, 4]);
+
+        Person::set_pinned_on(&conn, 1, false).unwrap();
+        Person::set_pinned_on(&conn, 3, false).unwrap();
+        assert_eq!(ordered_person_ids(&conn, 0), original);
+    }
+
+    #[test]
+    fn person_pin_unknown_person_leaves_existing_pins_unchanged() {
+        let conn = fixture();
+        Person::set_pinned_on(&conn, 1, true).unwrap();
+        assert!(Person::set_pinned_on(&conn, 999, true).is_err());
+        assert!(Person::set_pinned_on(&conn, 999, false).is_err());
+        let persons = Person::get_all_on(&conn, 0).unwrap();
+        assert_eq!(persons[0].id, 1);
+        assert_eq!(persons[0].pin_order, 1);
+    }
+
+    fn person_pin_page_fixture() -> Connection {
+        let conn = fixture();
+        conn.execute_batch(
+            "CREATE TABLE albums (
+                 id INTEGER PRIMARY KEY, path TEXT, file_types INTEGER,
+                 small_image_filter INTEGER, excluded_folders TEXT
+             );
+             INSERT INTO albums VALUES (1, '/photos', 7, 0, '[]');
+             CREATE TABLE afolders (
+                 id INTEGER PRIMARY KEY, album_id INTEGER, path TEXT,
+                 is_excluded_from_search INTEGER
+             );
+             INSERT INTO afolders VALUES (1, 1, '/photos', 0), (2, 1, '/photos/hidden', 0);
+             CREATE TABLE afiles (
+                 id INTEGER PRIMARY KEY, folder_id INTEGER, file_type INTEGER DEFAULT 1,
+                 live_photo_video_id INTEGER, width INTEGER DEFAULT 1000,
+                 height INTEGER DEFAULT 1000
+             );
+             INSERT INTO afiles (id, folder_id) VALUES
+                 (7, 1), (8, 1), (9, 2), (10, 1), (11, 2), (12, 2), (13, 1);
+             UPDATE persons SET name = 'Bob' WHERE id = 2;
+             INSERT INTO persons (id, name) VALUES (5, 'Dave');
+             INSERT INTO faces (id, file_id, person_id) VALUES
+                 (7, 10, 1), (8, 11, 3), (9, 12, 3), (10, 13, 5);",
+        )
+        .unwrap();
+        conn
+    }
+
+    #[test]
+    fn person_pins_sort_before_pagination_in_every_sort() {
+        let conn = person_pin_page_fixture();
+        Person::set_pinned_on(&conn, 3, true).unwrap();
+        Person::set_pinned_on(&conn, 2, true).unwrap();
+        for (sort, expected) in [
+            (0, vec![2, 3, 1, 5]),
+            (1, vec![2, 3, 5, 1]),
+            (2, vec![2, 3, 5, 1]),
+            (3, vec![2, 3, 1, 5]),
+        ] {
+            let mut actual = Vec::new();
+            for offset in 0..4 {
+                let page = Person::get_page_on(&conn, &PersonPageRequest {
+                    sort, offset, limit: 1, search: String::new(), refresh_summary: None,
+                }).unwrap();
+                assert_eq!(page.total, 4);
+                assert_eq!(page.has_more, offset < 3);
+                assert_eq!(page.persons.len(), 1);
+                actual.push(page.persons[0].id);
+                assert_eq!(page.persons[0].pin_order > 0, offset < 2);
+            }
+            assert_eq!(actual, expected);
+        }
+    }
+
+    #[test]
+    fn person_pins_preserve_search_and_visibility_filters() {
+        let conn = person_pin_page_fixture();
+        Person::set_pinned_on(&conn, 2, true).unwrap();
+        Person::set_pinned_on(&conn, 3, true).unwrap();
+        Person::set_pinned_on(&conn, 4, true).unwrap(); // Empty persons stay hidden.
+        let request = PersonPageRequest {
+            sort: 0, offset: 0, limit: 100, search: "a".to_string(),
+            refresh_summary: Some(PersonPageRefreshSummary { selected_person_id: Some(3) }),
+        };
+        let page = Person::get_page_on(&conn, &request).unwrap();
+        assert_eq!(page.persons.iter().map(|p| p.id).collect::<Vec<_>>(), vec![3, 1, 5]);
+        assert_eq!(page.total, 3);
+        assert_eq!(page.visible_total, Some(4));
+        assert_eq!(page.selected_person_visible, Some(true));
+
+        conn.execute("UPDATE afolders SET is_excluded_from_search = 1 WHERE id = 2", []).unwrap();
+        let page = Person::get_page_on(&conn, &request).unwrap();
+        assert_eq!(page.persons.iter().map(|p| p.id).collect::<Vec<_>>(), vec![1, 5]);
+        assert_eq!(page.total, 2);
+        assert_eq!(page.visible_total, Some(3));
+        assert_eq!(page.selected_person_visible, Some(false));
+    }
+
+    fn face_count_of(conn: &Connection, person_id: i64) -> i64 {
+        conn.query_row(
+            "SELECT COUNT(*) FROM faces WHERE person_id = ?1",
+            params![person_id],
+            |row| row.get(0),
+        )
+        .unwrap()
+    }
+
+    fn person_name(conn: &Connection, person_id: i64) -> Option<String> {
+        conn.query_row(
+            "SELECT name FROM persons WHERE id = ?1",
+            params![person_id],
+            |row| row.get(0),
+        )
+        .unwrap()
+    }
+
+    fn owner_of_face(conn: &Connection, face_id: i64) -> Option<i64> {
+        conn.query_row(
+            "SELECT person_id FROM faces WHERE id = ?1",
+            params![face_id],
+            |row| row.get(0),
+        )
+        .unwrap()
+
     }
 
     fn locked_faces_of(conn: &Connection, person_id: i64) -> i64 {
