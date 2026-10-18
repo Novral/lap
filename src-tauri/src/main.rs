@@ -447,6 +447,7 @@ async fn main() {
             t_cmds::set_person_gender,
             t_cmds::set_person_pinned,
             t_cmds::set_faces_locked,
+            t_cmds::get_gender_evaluation_samples,
             t_cmds::get_person_faces_in_files,
             t_cmds::set_person_cover_from_file,
 
