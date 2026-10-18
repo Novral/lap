@@ -784,6 +784,11 @@
       "unlock": "Desbloquear persona",
       "recluster": "Reagrupar",
       "merge": "Combinar con…",
+    "gender_all": "Todos",
+    "gender_female": "Mujer",
+    "gender_male": "Hombre",
+    "gender_other": "Otro",
+    "gender_filter": "Género…",
       "unnamed": "Persona sin nombre",
       "search": "Buscar personas"
     },
@@ -832,6 +837,12 @@
       "done": "Separada en una persona nueva",
       "failed": "No se pudo separar la cara"
     },
+  "gender": {
+    "menu_label": "Género",
+    "set_female": "Marcar como mujer",
+    "set_male": "Marcar como hombre",
+    "set_other": "Marcar como otro"
+  },
     "auto_name": "Persona {n}",
     "lock": {
       "tip": "Bloqueado: se conserva al reagrupar",
