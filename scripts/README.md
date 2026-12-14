@@ -4,7 +4,7 @@ Utility scripts for the Lap project.
 
 ## 1. download_models
 
-Downloads AI model files (CLIP + InsightFace) required for the app to `src-tauri/resources/models/`. The Bash script pins model revisions and verifies SHA-256 before reusing cached files or publishing new downloads; a mismatch stops the build. The PowerShell script retains its existing existence-only cache behavior.
+Downloads AI model files (CLIP + InsightFace) required for the app to `src-tauri/resources/models/`. Both scripts verify SHA-256 before reusing cached files or publishing new downloads; a mismatch stops the download.
 
 ### Usage
 
@@ -27,6 +27,7 @@ Downloads AI model files (CLIP + InsightFace) required for the app to `src-tauri
 | `vision_model.onnx` | CLIP ViT-B/32 (quantized) | Image embedding |
 | `det_500m.onnx` | InsightFace Buffalo-S | Face detection |
 | `w600k_mbf.onnx` | InsightFace Buffalo-S | Face recognition |
+| `genderage.onnx` | InsightFace Buffalo-L | Face gender and age estimation |
 
 ## 2. download_ffmpeg_sidecar
 

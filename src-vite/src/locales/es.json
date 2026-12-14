@@ -1887,6 +1887,8 @@
     },
     "face_recognition": {
       "title": "Búsqueda de personas",
+      "gender_groups": "Grupos por género",
+      "gender_groups_hint": "Mostrar grupos según el género y establecerlo desde el menú de personas.",
       "enable": "Activar reconocimiento facial",
       "beta_hint": "Beta: aún en desarrollo",
       "similarity": "Similitud cara",

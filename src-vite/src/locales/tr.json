@@ -1811,6 +1811,8 @@
     },
     "face_recognition": {
       "title": "Kişi arama",
+      "gender_groups": "Cinsiyete göre gruplar",
+      "gender_groups_hint": "Cinsiyete dayalı grupları gösterin ve kişinin cinsiyetini menüsünden ayarlayın.",
       "enable": "Yüz tanımayı etkinleştir",
       "beta_hint": "Beta: hâlâ geliştiriliyor",
       "similarity": "Yüz benzerliği",

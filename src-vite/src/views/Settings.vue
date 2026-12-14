@@ -497,6 +497,13 @@
                   <option v-for="(option, index) in faceClusterOptions" :key="index" :value="option.value">{{ option.label }}</option>
               </select>
             </div>
+            <div class="ui-section-row">
+              <div class="flex flex-col gap-0.5 ui-section-label">
+                <div>{{ $t('settings.face_recognition.gender_groups') }}</div>
+                <div class="ui-section-label-desp">{{ $t('settings.face_recognition.gender_groups_hint') }}</div>
+              </div>
+              <input type="checkbox" class="toggle toggle-primary toggle-sm" v-model="config.settings.face.genderGroupsEnabled" />
+            </div>
           </div>
         </div>
 
@@ -1902,6 +1909,9 @@ watch(() => config.settings.face.enabled, (newValue) => {
 });
 watch(() => config.settings.face.clusterThresholdIndex, (newValue) => {
   emit('settings-faceClusterThresholdIndex-changed', newValue);
+});
+watch(() => config.settings.face.genderGroupsEnabled, (newValue) => {
+  emit('settings-genderGroupsEnabled-changed', newValue);
 });
 
 // Handle keyboard shortcuts

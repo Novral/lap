@@ -219,6 +219,11 @@ fn get_migrations() -> Vec<Migration> {
             description: "User-defined person groups",
             sql: "",
         },
+        Migration {
+            version: 31,
+            description: "Remove unused seeded person groups",
+            sql: "",
+        },
     ]
 }
 
@@ -695,10 +700,26 @@ pub fn check_and_migrate(conn: &Connection) -> Result<(), String> {
                     tx.execute("CREATE INDEX IF NOT EXISTS idx_persons_group_id ON persons(group_id)", [])
                         .map_err(|e| format!("Migration 30 failed creating group index: {e}"))?;
                 }
-                for name in ["Family", "Friends", "Classmates", "Other"] {
-                    tx.execute("INSERT OR IGNORE INTO person_groups(name, gender_seed, is_default) VALUES (?1, NULL, 1)", [name])
-                        .map_err(|e| format!("Migration 30 failed seeding groups: {e}"))?;
+                tx.pragma_update(None, "user_version", migration.version).map_err(|e| e.to_string())?;
+                tx.commit().map_err(|e| e.to_string())?;
+            } else if migration.version == 31 {
+                let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+                if table_exists(&tx, "persons")? {
+                    tx.execute(
+                        "DELETE FROM person_groups
+                         WHERE is_default = 1
+                           AND NOT EXISTS (
+                               SELECT 1 FROM persons WHERE persons.group_id = person_groups.id
+                           )",
+                        [],
+                    )
+                    .map_err(|e| format!("Migration 31 failed removing unused default groups: {e}"))?;
+                } else {
+                    tx.execute("DELETE FROM person_groups WHERE is_default = 1", [])
+                        .map_err(|e| format!("Migration 31 failed removing unused default groups: {e}"))?;
                 }
+                tx.execute("UPDATE person_groups SET is_default = 0 WHERE is_default <> 0", [])
+                    .map_err(|e| format!("Migration 31 failed converting retained groups: {e}"))?;
                 tx.pragma_update(None, "user_version", migration.version).map_err(|e| e.to_string())?;
                 tx.commit().map_err(|e| e.to_string())?;
             } else if migration.version == 21 {
@@ -843,11 +864,11 @@ mod album_filter_migration_tests {
         assert!(!has_exclusion_index(&conn));
         check_and_migrate(&conn).unwrap();
         assert!(has_exclusion_index(&conn));
-        assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 30);
+        assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 31);
         // Running again changes nothing.
         check_and_migrate(&conn).unwrap();
         assert!(has_exclusion_index(&conn));
-        assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 30);
+        assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 31);
     }
 
     #[test]
@@ -912,7 +933,7 @@ mod album_filter_migration_tests {
         // Simulate migration completing before the version was persisted.
         conn.execute_batch("PRAGMA user_version=17;").unwrap();
         check_and_migrate(&conn).unwrap();
-        assert_eq!(conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0)).unwrap(),30);
+        assert_eq!(conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0)).unwrap(), 31);
     }
 
     #[test]
@@ -929,7 +950,7 @@ mod album_filter_migration_tests {
         // Simulate migration completing before the version was persisted.
         conn.execute_batch("PRAGMA user_version=18;").unwrap();
         check_and_migrate(&conn).unwrap();
-        assert_eq!(conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0)).unwrap(), 30);
+        assert_eq!(conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0)).unwrap(), 31);
     }
 
     #[test]
@@ -946,7 +967,7 @@ mod album_filter_migration_tests {
         conn.execute_batch("UPDATE afiles SET e_title='Existing'; PRAGMA user_version=21;").unwrap();
         check_and_migrate(&conn).unwrap();
         assert_eq!(conn.query_row("SELECT e_title FROM afiles", [], |r| r.get::<_,String>(0)).unwrap(), "Existing");
-        assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_,i32>(0)).unwrap(), 30);
+        assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_,i32>(0)).unwrap(), 31);
     }
 
     #[test]
@@ -963,7 +984,7 @@ mod album_filter_migration_tests {
         check_and_migrate(&conn).unwrap();
         assert_eq!(conn.query_row("SELECT e_city, e_country_code FROM afiles", [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).unwrap(), ("Kyoto".into(), "JP".into()));
         assert_eq!(conn.query_row("SELECT metadata_pending FROM afiles", [], |r| r.get::<_, i32>(0)).unwrap(), 0);
-        assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i32>(0)).unwrap(), 30);
+        assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i32>(0)).unwrap(), 31);
     }
 
     fn simulate_existing_iptc_columns(conn: &Connection) {
@@ -986,7 +1007,7 @@ mod album_filter_migration_tests {
 
         check_and_migrate(&conn).unwrap();
 
-        assert_eq!(conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0)).unwrap(), 30);
+        assert_eq!(conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0)).unwrap(), 31);
         assert_eq!(conn.query_row("SELECT pin_order + gender + gender_confidence + gender_manual FROM persons WHERE id=7", [], |row| row.get::<_, i64>(0)).unwrap(), 0);
         assert_eq!(conn.query_row("SELECT locked + gender + gender_confidence FROM faces WHERE id=11", [], |row| row.get::<_, i64>(0)).unwrap(), 0);
         check_and_migrate(&conn).unwrap();
@@ -998,7 +1019,7 @@ mod album_filter_migration_tests {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch("CREATE TABLE afiles(id INTEGER PRIMARY KEY); PRAGMA user_version=28;").unwrap();
         check_and_migrate(&conn).unwrap();
-        assert_eq!(conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0)).unwrap(), 30);
+        assert_eq!(conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0)).unwrap(), 31);
     }
 }
 

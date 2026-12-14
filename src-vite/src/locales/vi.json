@@ -1822,6 +1822,8 @@
     },
     "face_recognition": {
       "title": "Tìm kiếm người",
+      "gender_groups": "Nhóm theo giới tính",
+      "gender_groups_hint": "Hiển thị nhóm theo giới tính và đặt giới tính trong menu người.",
       "enable": "Bật nhận diện khuôn mặt",
       "beta_hint": "Beta: vẫn đang phát triển",
       "similarity": "Độ tương đồng khuôn mặt",

@@ -1887,6 +1887,8 @@
     },
     "face_recognition": {
       "title": "人物検索",
+      "gender_groups": "性別グループ",
+      "gender_groups_hint": "性別に基づくグループを表示し、人物メニューで性別を設定します。",
       "enable": "顔認識を有効化",
       "beta_hint": "ベータ版: まだ開発中です",
       "similarity": "顔類似度",

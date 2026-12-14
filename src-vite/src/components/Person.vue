@@ -64,24 +64,26 @@
           ]"
           @click="setGenderFilter(option.value)"
         >{{ $t(option.labelKey) }}</button>
-        <button type="button" class="h-6 px-2 rounded-box text-xs text-base-content/50 hover:bg-base-100/40" :title="$t('person.group.create_from_gender')" :disabled="personGenderFilter === null" @click="createGroupFromGenderFilter">+</button>
+        <button v-if="genderGroupsEnabled" type="button" class="h-6 px-2 rounded-box text-xs text-base-content/50 hover:bg-base-100/40" :title="$t('person.group.create_from_gender')" :disabled="personGenderFilter === null" @click="createGroupFromGenderFilter">+</button>
       </div>
-      <div class="flex items-center gap-1 overflow-x-auto">
-        <button
-          type="button"
-          class="h-6 px-2 rounded-box text-xs whitespace-nowrap transition-colors"
-          :class="personGroupFilter === 0 ? 'bg-primary/15 text-primary font-semibold' : 'text-base-content/50 hover:bg-base-100/40'"
-          @click="setGroupFilter(personGroupFilter === 0 ? null : 0)"
-        >{{ $t('person.group.ungrouped') }} <span class="opacity-60">{{ allPersons.filter(person => !person.group_id).length }}</span></button>
-        <button
-          v-for="group in personGroups"
-          :key="group.id"
-          type="button"
-          class="h-6 px-2 rounded-box text-xs whitespace-nowrap transition-colors"
-          :class="personGroupFilter === group.id ? 'bg-primary/15 text-primary font-semibold' : 'text-base-content/50 hover:bg-base-100/40'"
-          @click="setGroupFilter(personGroupFilter === group.id ? null : group.id)"
-        >{{ groupLabel(group) }} <span class="opacity-60">{{ group.count }}</span></button>
-        <button type="button" class="h-6 px-2 rounded-box text-xs text-base-content/50 hover:bg-base-100/40" @click="startCreateGroup">
+      <div class="flex min-w-0 items-center gap-1">
+        <div class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+          <button
+            type="button"
+            class="h-6 shrink-0 px-2 rounded-box text-xs whitespace-nowrap transition-colors"
+            :class="personGroupFilter === 0 ? 'bg-primary/15 text-primary font-semibold' : 'text-base-content/50 hover:bg-base-100/40'"
+            @click="setGroupFilter(personGroupFilter === 0 ? null : 0)"
+          >{{ $t('person.group.ungrouped') }} <span class="opacity-60">{{ allPersons.filter(person => !person.group_id).length }}</span></button>
+          <button
+            v-for="group in visiblePersonGroups"
+            :key="group.id"
+            type="button"
+            class="h-6 shrink-0 px-2 rounded-box text-xs whitespace-nowrap transition-colors"
+            :class="personGroupFilter === group.id ? 'bg-primary/15 text-primary font-semibold' : 'text-base-content/50 hover:bg-base-100/40'"
+            @click="setGroupFilter(personGroupFilter === group.id ? null : group.id)"
+          >{{ groupLabel(group) }} <span class="opacity-60">{{ group.count }}</span></button>
+        </div>
+        <button type="button" class="h-6 shrink-0 px-2 rounded-box text-xs whitespace-nowrap text-base-content/50 hover:bg-base-100/40" @click="startCreateGroup">
           {{ $t('person.group.add') }}
         </button>
       </div>
@@ -130,7 +132,7 @@
               <span class="sidebar-item-label" @dblclick.stop="startRenamePerson(person)">
                 {{ getPersonDisplayName(person) }}
               </span>
-              <span v-if="person.group_name" class="text-[10px] text-base-content/40 shrink-0">{{ person.group_name }}</span>
+              <span v-if="person.group_name && (genderGroupsEnabled || !isGenderSeededGroup(person.group_id))" class="text-[10px] text-base-content/40 shrink-0">{{ person.group_name }}</span>
               <div class="ml-auto flex flex-row items-center text-base-content/30">
                 <IconPin
                   v-if="person.pin_order > 0"
@@ -327,6 +329,10 @@ const isPersonSearchFocused = ref(false);
 const personGenderFilter = ref<number | null>(null);
 const personGroupFilter = ref<number | null>(null);
 const personGroups = ref<any[]>([]);
+const genderGroupsEnabled = computed(() => config.settings.face?.genderGroupsEnabled === true);
+const visiblePersonGroups = computed(() => genderGroupsEnabled.value
+  ? personGroups.value
+  : personGroups.value.filter(group => group.gender_seed === null || group.gender_seed === undefined));
 const genderFilterOptions = [
   { value: null, labelKey: 'menu.person.gender_all' },
   { value: 1, labelKey: 'menu.person.gender_female' },
@@ -449,8 +455,9 @@ const getMoreMenuItems = (person: any) => {
       icon: IconMerge,
       action: () => { if (selectedPerson.value) showMergePersonDialog.value = true; },
     },
-    { label: '-', action: null },
-    {
+    ...(genderGroupsEnabled.value ? [
+      { label: '-', action: null },
+      {
       label: localeMsg.value.person?.gender?.menu_label || 'Gender',
       icon: IconPerson,
       children: [
@@ -470,8 +477,9 @@ const getMoreMenuItems = (person: any) => {
           action: () => { void clickSetPersonGender(0); },
         },
       ],
-    },
-    { label: '-', action: null },
+      },
+      { label: '-', action: null },
+    ] : []),
     {
       label: localeMsg.value.person?.group?.assign || 'Group',
       icon: IconGroup,
@@ -481,14 +489,14 @@ const getMoreMenuItems = (person: any) => {
           selected: !selectedPerson.value?.group_id,
           action: () => void assignSelectedPersonGroup(null),
         },
-        ...personGroups.value.map(group => ({
+        ...visiblePersonGroups.value.map(group => ({
           label: group.name,
           selected: selectedPerson.value?.group_id === group.id,
           action: () => void assignSelectedPersonGroup(group.id),
         })),
         { label: '-', action: null },
         { label: localeMsg.value.person?.group?.create || 'Create group', action: () => startCreateGroup() },
-        ...(selectedPerson.value?.group_id && personGroups.value.find(group => group.id === selectedPerson.value.group_id && !group.is_default)
+        ...(selectedPerson.value?.group_id && visiblePersonGroups.value.find(group => group.id === selectedPerson.value.group_id && !group.is_default)
           ? [{ label: localeMsg.value.person?.group?.delete || 'Delete group', action: () => void deleteSelectedPersonGroup() }]
           : []),
       ],
@@ -790,6 +798,16 @@ async function refreshPersonGroups() {
   if (Array.isArray(groups)) personGroups.value = groups;
 }
 
+function isGenderSeededGroup(groupId: number | null | undefined) {
+  return personGroups.value.some(group => group.id === groupId && group.gender_seed !== null && group.gender_seed !== undefined);
+}
+
+watch(genderGroupsEnabled, (enabled) => {
+  if (enabled || !isGenderSeededGroup(personGroupFilter.value)) return;
+  personGroupFilter.value = null;
+  void loadPersons();
+});
+
 function startCreateGroup(genderSeed: number | null = null, filteredPeople = false) {
   pendingGroupGender = genderSeed;
   pendingGroupFilteredPeople = filteredPeople;
@@ -811,7 +829,7 @@ async function createGroupFromInput(name: string) {
 }
 
 async function createGroupFromGenderFilter() {
-  if (personGenderFilter.value === null) return;
+  if (!genderGroupsEnabled.value || personGenderFilter.value === null) return;
   startCreateGroup(personGenderFilter.value, true);
 }
 

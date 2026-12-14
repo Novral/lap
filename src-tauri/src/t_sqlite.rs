@@ -11256,17 +11256,6 @@ pub struct ClusterFaceRow {
     pub embedding: Option<Vec<u8>>,
 }
 
-/// A labelled face sample for measuring gender model quality on a user's own library.
-#[derive(Debug, Serialize)]
-pub struct GenderEvaluationSample {
-    pub face_id: i64,
-    pub person_id: Option<i64>,
-    pub file_id: i64,
-    pub gender: i64,
-    pub confidence: f32,
-    pub bbox: String,
-}
-
 /// A face's identity inside a person, for the batch actions of the multi-selection panel.
 /// Deliberately free of bbox and embedding data - these rows only drive "split these off"
 /// and "lock these", and a multi-selection can hold thousands of faces.
@@ -11454,21 +11443,6 @@ impl Face {
     pub fn set_locked(face_ids: &[i64], locked: bool) -> Result<usize, String> {
         let conn = open_conn()?;
         Self::set_locked_on(&conn, face_ids, locked)
-    }
-
-    /// Return random-ish face samples so the UI/tooling can manually label a small
-    /// validation set and compare it with the model output.
-    pub fn gender_evaluation_samples(limit: usize) -> Result<Vec<GenderEvaluationSample>, String> {
-        let conn = open_conn()?;
-        let limit = limit.clamp(1, 1000) as i64;
-        let mut stmt = conn.prepare(
-            "SELECT id, person_id, file_id, gender, gender_confidence, COALESCE(bbox, '{}')
-             FROM faces ORDER BY id DESC LIMIT ?1"
-        ).map_err(|e| e.to_string())?;
-        stmt.query_map(params![limit], |row| Ok(GenderEvaluationSample {
-            face_id: row.get(0)?, person_id: row.get(1)?, file_id: row.get(2)?,
-            gender: row.get(3)?, confidence: row.get(4)?, bbox: row.get(5)?,
-        })).map_err(|e| e.to_string())?.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
     }
 
     /// The faces of one person that sit in the given files.
@@ -15440,7 +15414,7 @@ mod directory_scan_tests {
         conn.execute_batch("PRAGMA user_version=25;").unwrap();
         crate::t_migration::check_and_migrate(&conn).unwrap();
         crate::t_migration::check_and_migrate(&conn).unwrap();
-        assert_eq!(conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0)).unwrap(), 30);
+        assert_eq!(conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0)).unwrap(), 31);
         let history = FolderScanCounts { skipped_count: 95, skipped_size: 950, failed_count: 2, failed_size: 20 };
         assert_eq!(FolderScanState::album_counts(id).unwrap(), history);
         assert_eq!(FolderScanState::directory_scan_failed(root.id.unwrap()).unwrap(), Some(false));

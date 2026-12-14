@@ -1887,6 +1887,8 @@
     },
     "face_recognition": {
       "title": "Személykeresés",
+      "gender_groups": "Nem szerinti csoportok",
+      "gender_groups_hint": "Nem szerinti csoportok megjelenítése és a nem beállítása a személy menüjében.",
       "enable": "Arcfelismerés engedélyezése",
       "beta_hint": "Béta: fejlesztés alatt",
       "similarity": "Arcok hasonlósága",

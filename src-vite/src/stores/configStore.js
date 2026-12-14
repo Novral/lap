@@ -236,6 +236,7 @@ export const useConfigStore = defineStore('configStore', {
         enabled: false, // enable face recognition in image search
         // Cluster threshold index: 0=Very High, 1=High, 2=Medium, 3=Low
         clusterThresholdIndex: 2, // Default: Medium
+        genderGroupsEnabled: false, // show gender-derived person groups and menu actions
       },
       importXmpSidecars: true,
       defaultCreator: '',
@@ -460,16 +461,23 @@ export const useConfigStore = defineStore('configStore', {
     // face recognition settings
     setFaceEnabled(enabled) {
       if (!this.settings.face) {
-        this.settings.face = { enabled, clusterThresholdIndex: 2 };
+        this.settings.face = { enabled, clusterThresholdIndex: 2, genderGroupsEnabled: false };
       } else {
         this.settings.face.enabled = enabled;
       }
     },
     setFaceClusterThresholdIndex(index) {
       if (!this.settings.face) {
-        this.settings.face = { enabled: true, clusterThresholdIndex: index };
+        this.settings.face = { enabled: true, clusterThresholdIndex: index, genderGroupsEnabled: false };
       } else {
         this.settings.face.clusterThresholdIndex = index;
+      }
+    },
+    setGenderGroupsEnabled(enabled) {
+      if (!this.settings.face) {
+        this.settings.face = { enabled: false, clusterThresholdIndex: 2, genderGroupsEnabled: enabled };
+      } else {
+        this.settings.face.genderGroupsEnabled = enabled;
       }
     },
 
@@ -496,6 +504,11 @@ export const useConfigStore = defineStore('configStore', {
             settings.fileDeleteBehavior = settings.deletePermanently === true ? 'permanent' : 'trash';
           }
           delete settings.deletePermanently;
+          if (!settings.face || typeof settings.face !== 'object' || Array.isArray(settings.face)) {
+            settings.face = { enabled: false, clusterThresholdIndex: 2, genderGroupsEnabled: false };
+          } else {
+            settings.face.genderGroupsEnabled = settings.face.genderGroupsEnabled === true;
+          }
           // Theme IDs replace the old numeric theme indexes. Old numeric
           // selections are intentionally ignored (no historical migration).
           if (typeof settings.lightThemeId !== 'string') settings.lightThemeId = 'light';

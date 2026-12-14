@@ -1966,6 +1966,8 @@
     },
     "face_recognition": {
       "title": "People search",
+      "gender_groups": "Gender groups",
+      "gender_groups_hint": "Show gender-based groups and set gender from the person menu.",
       "enable": "Enable face recognition",
       "beta_hint": "Beta: still in development",
       "similarity": "Face similarity",

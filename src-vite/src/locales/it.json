@@ -1887,6 +1887,8 @@
     },
     "face_recognition": {
       "title": "Ricerca persone",
+      "gender_groups": "Gruppi per genere",
+      "gender_groups_hint": "Mostra i gruppi basati sul genere e imposta il genere dal menu della persona.",
       "enable": "Abilita il riconoscimento dei volti",
       "beta_hint": "Beta: ancora in sviluppo",
       "similarity": "Somiglianza dei volti",

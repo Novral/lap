@@ -1822,6 +1822,8 @@
     },
     "face_recognition": {
       "title": "Vyhledávání osob",
+      "gender_groups": "Skupiny podle pohlaví",
+      "gender_groups_hint": "Zobrazit skupiny podle pohlaví a nastavit pohlaví v nabídce osoby.",
       "enable": "Zapnout rozpoznávání tváří",
       "beta_hint": "Beta: stále ve vývoji",
       "similarity": "Podobnost tváří",

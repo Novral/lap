@@ -264,6 +264,9 @@ if (isMainWindow) {
   listen('settings-faceEnabled-changed', (event) => {
     config.setFaceEnabled(event.payload)
   })
+  listen('settings-genderGroupsEnabled-changed', (event) => {
+    config.setGenderGroupsEnabled(event.payload === true)
+  })
   listen('libraries-changed', () => {
     config.notifyLibrariesChanged()
   })

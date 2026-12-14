@@ -1887,6 +1887,8 @@
     },
     "face_recognition": {
       "title": "Personen zoeken",
+      "gender_groups": "Groepen op basis van geslacht",
+      "gender_groups_hint": "Toon groepen op basis van geslacht en stel het geslacht in via het personenmenu.",
       "enable": "Gezichtsherkenning inschakelen",
       "beta_hint": "Bèta: nog in ontwikkeling",
       "similarity": "Gezichtsovereenkomst",

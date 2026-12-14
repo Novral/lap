@@ -1963,6 +1963,8 @@
     },
     "face_recognition": {
       "title": "人物搜索",
+      "gender_groups": "性别分组",
+      "gender_groups_hint": "显示按性别创建的分组，并在人物菜单中设置性别。",
       "enable": "启用人脸识别",
       "beta_hint": "Beta：仍在开发中",
       "similarity": "人脸相似度",

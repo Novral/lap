@@ -1887,6 +1887,8 @@
     },
     "face_recognition": {
       "title": "인물 검색",
+      "gender_groups": "성별 그룹",
+      "gender_groups_hint": "성별 기반 그룹을 표시하고 인물 메뉴에서 성별을 설정합니다.",
       "enable": "얼굴 인식 활성화",
       "beta_hint": "베타: 아직 개발 중입니다",
       "similarity": "얼굴 유사도",

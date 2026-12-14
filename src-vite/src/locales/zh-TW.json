@@ -1963,6 +1963,8 @@
     },
     "face_recognition": {
       "title": "人物搜尋",
+      "gender_groups": "性別分組",
+      "gender_groups_hint": "顯示依性別建立的群組，並在人物選單中設定性別。",
       "enable": "啟用人臉辨識",
       "beta_hint": "測試版：仍開發中",
       "similarity": "人臉相似度",

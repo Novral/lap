@@ -451,7 +451,6 @@ async fn main() {
             t_cmds::delete_person_group,
             t_cmds::assign_person_group,
             t_cmds::set_faces_locked,
-            t_cmds::get_gender_evaluation_samples,
             t_cmds::get_person_faces_in_files,
             t_cmds::set_person_cover_from_file,
 
