@@ -492,7 +492,7 @@ impl FaceEngine {
         // Two nearly-equal logits carry no information; leave the face unlabelled so the
         // person's gender stays a majority vote of the faces that were clear.
         if spread < 0.5 {
-            return (0, spread);
+            return (0, 0.0);
         }
         let confidence = (spread / 4.0).min(1.0);
         if female_logit > male_logit {

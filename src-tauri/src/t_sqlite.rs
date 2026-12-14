@@ -37,6 +37,14 @@ use tauri::{Emitter, State};
 use tokio::sync::Semaphore;
 use walkdir::WalkDir;
 
+/// Build a `?1, ?2, ...` placeholder list for SQLite queries.
+fn numbered_placeholders(count: usize) -> String {
+    (1..=count)
+        .map(|index| format!("?{index}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 static THUMB_GENERATION_LOCKS: OnceLock<ThumbGenerationLocks> = OnceLock::new();
 static THUMB_BACKGROUND_TASKS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 static THUMB_BACKGROUND_GENERATION_PERMITS: OnceLock<Arc<Semaphore>> = OnceLock::new();
@@ -10023,6 +10031,24 @@ impl ATag {
 
 /// Person struct for face recognition
 #[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct PersonGroup {
+    pub id: i64,
+    pub name: String,
+    pub gender_seed: Option<i64>,
+    pub is_default: bool,
+    pub count: usize,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PersonGroupCount {
+    pub id: i64,
+    pub name: String,
+    pub count: usize,
+    pub is_default: bool,
+}
+
+/// Person struct for face recognition
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Person {
     pub id: i64,
     pub name: Option<String>,
@@ -10038,6 +10064,8 @@ pub struct Person {
     /// Populated by the face indexer (majority vote over the person's faces) and
     /// overridable by the user via `set_person_gender`.
     pub gender: i64,
+    pub group_id: Option<i64>,
+    pub group_name: Option<String>,
 }
 
 /// Outcome of [`Person::delete`], so callers can report what happened to the person's
@@ -10050,6 +10078,21 @@ pub struct PersonDeleteResult {
     pub unlinked_faces: usize,
     /// Faces deleted together with the person (`keep_faces = false`).
     pub deleted_faces: usize,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PersonMergeResult {
+    pub target_person_id: i64,
+    pub moved_faces: usize,
+    pub deleted_persons: usize,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PersonSplitResult {
+    pub source_person_id: i64,
+    pub new_person_id: i64,
+    pub moved_faces: usize,
+    pub source_deleted: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -10072,6 +10115,7 @@ pub struct PersonPageRequest {
     /// Optional gender filter: None = all, Some(0) = other/unknown,
     /// Some(1) = female, Some(2) = male.
     pub gender: Option<i64>,
+    pub group_id: Option<i64>,
     pub refresh_summary: Option<PersonPageRefreshSummary>,
 }
 
@@ -10083,6 +10127,77 @@ pub struct PersonPageRefreshSummary {
 }
 
 impl Person {
+    pub fn list_groups() -> Result<Vec<PersonGroup>, String> {
+        let conn = open_conn()?;
+        Self::list_groups_on(&conn)
+    }
+
+    pub fn group_counts() -> Result<Vec<PersonGroupCount>, String> {
+        let conn = open_conn()?;
+        let mut stmt = conn.prepare("SELECT id, name, count, is_default FROM (
+            SELECT g.id, g.name, COUNT(DISTINCT p.id) AS count, g.is_default FROM person_groups g LEFT JOIN persons p ON p.group_id=g.id GROUP BY g.id
+            UNION ALL SELECT 0, 'Ungrouped', COUNT(*), 0 FROM persons p WHERE p.group_id IS NULL
+        ) ORDER BY is_default DESC, name COLLATE NOCASE")
+            .map_err(|e| e.to_string())?;
+        stmt.query_map([], |row| Ok(PersonGroupCount {
+            id: row.get(0)?, name: row.get(1)?, count: row.get::<_, i64>(2)? as usize, is_default: row.get::<_, i64>(3)? != 0,
+        }))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())
+    }
+
+    fn list_groups_on(conn: &Connection) -> Result<Vec<PersonGroup>, String> {
+        let mut stmt = conn.prepare("SELECT g.id, g.name, g.gender_seed, g.is_default, COUNT(p.id)
+            FROM person_groups g LEFT JOIN persons p ON p.group_id = g.id
+            GROUP BY g.id ORDER BY g.is_default DESC, g.name COLLATE NOCASE")
+            .map_err(|e| e.to_string())?;
+        stmt.query_map([], |row| Ok(PersonGroup {
+            id: row.get(0)?, name: row.get(1)?, gender_seed: row.get(2)?, is_default: row.get::<_, i64>(3)? != 0, count: row.get::<_, i64>(4)? as usize,
+        }))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())
+    }
+
+    pub fn create_group(name: &str, gender_seed: Option<i64>) -> Result<PersonGroup, String> {
+        let name = name.trim();
+        if name.is_empty() || name.chars().count() > 80 {
+            return Err("Group name must contain 1 to 80 characters".to_string());
+        }
+        let conn = open_conn()?;
+        conn.execute("INSERT INTO person_groups(name, gender_seed) VALUES (?1, ?2)", params![name, gender_seed.map(|g| g.clamp(0, 2))])
+            .map_err(|e| e.to_string())?;
+        let id = conn.last_insert_rowid();
+        if let Some(gender) = gender_seed {
+            conn.execute("UPDATE persons SET group_id=?1 WHERE gender=?2 AND group_id IS NULL", params![id, gender.clamp(0, 2)])
+                .map_err(|e| e.to_string())?;
+        }
+        conn.query_row("SELECT g.id, g.name, g.gender_seed, g.is_default, COUNT(p.id) FROM person_groups g LEFT JOIN persons p ON p.group_id = g.id WHERE g.id=?1", [id], |row| Ok(PersonGroup {
+            id: row.get(0)?, name: row.get(1)?, gender_seed: row.get(2)?, is_default: row.get::<_, i64>(3)? != 0, count: row.get::<_, i64>(4)? as usize,
+        })).map_err(|e| e.to_string())
+    }
+
+    pub fn delete_group(group_id: i64) -> Result<bool, String> {
+        let conn = open_conn()?;
+        let default_group: bool = conn.query_row("SELECT is_default != 0 FROM person_groups WHERE id=?1", [group_id], |row| row.get(0))
+            .optional().map_err(|e| e.to_string())?.ok_or_else(|| "Group does not exist".to_string())?;
+        if default_group { return Err("Default groups cannot be deleted".to_string()); }
+        conn.execute("DELETE FROM person_groups WHERE id=?1", [group_id]).map_err(|e| e.to_string())?;
+        Ok(true)
+    }
+
+    pub fn assign_group(person_id: i64, group_id: Option<i64>) -> Result<bool, String> {
+        let conn = open_conn()?;
+        if let Some(id) = group_id {
+            conn.query_row("SELECT id FROM person_groups WHERE id=?1", [id], |row| row.get::<_, i64>(0))
+                .optional().map_err(|e| e.to_string())?.ok_or_else(|| "Group does not exist".to_string())?;
+        }
+        let changed = conn.execute("UPDATE persons SET group_id=?1 WHERE id=?2", params![group_id, person_id]).map_err(|e| e.to_string())?;
+        if changed == 0 { return Err(format!("Person {} does not exist", person_id)); }
+        Ok(true)
+    }
+
     /// Get all persons with face counts and pre-stored thumbnail
     /// Optimized: single query, no runtime image processing
     pub fn get_all(sort: i64) -> Result<Vec<Self>, String> {
@@ -10093,11 +10208,12 @@ impl Person {
     fn get_all_on(conn: &Connection, sort: i64) -> Result<Vec<Self>, String> {
         // Single query with JOIN for count, directly fetch pre-stored thumbnail
         let query = "
-            SELECT p.id, p.name, COUNT(f.id) as count, p.thumbnail,
+            SELECT p.id, p.name, COUNT(DISTINCT f.file_id) as count, p.thumbnail,
                    COUNT(f.id) as face_count, COALESCE(SUM(f.locked), 0) as locked_faces,
-                   p.pin_order, p.gender
+                   p.pin_order, p.gender, p.group_id, g.name
             FROM persons p
             LEFT JOIN faces f ON f.person_id = p.id
+            LEFT JOIN person_groups g ON g.id = p.group_id
             GROUP BY p.id
             ORDER BY p.pin_order DESC, {order_clause}, p.id ASC
         ";
@@ -10125,6 +10241,8 @@ impl Person {
                     locked_faces: row.get(5)?,
                     pin_order: row.get(6)?,
                     gender: row.get(7)?,
+                    group_id: row.get(8)?,
+                    group_name: row.get(9)?,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -10205,10 +10323,15 @@ impl Person {
         );
         let gender_filter = request.gender.map(|g| format!(" AND p.gender = {}", g.clamp(0, 2)));
         let gender_filter_sql = gender_filter.as_deref().unwrap_or("");
+        let group_filter = request.group_id.map(|id| {
+            if id == 0 { " AND p.group_id IS NULL".to_string() }
+            else { format!(" AND p.group_id = {}", id) }
+        });
+        let group_filter_sql = group_filter.as_deref().unwrap_or("");
         let total: i64 = conn
             .query_row(
                 &format!(
-                    "SELECT COUNT(*) FROM persons p WHERE (?1 = '' OR COALESCE(p.name, '') LIKE ?2 ESCAPE '\\' COLLATE NOCASE) AND {visible_person_condition}{gender_filter_sql}"
+                    "SELECT COUNT(*) FROM persons p WHERE (?1 = '' OR COALESCE(p.name, '') LIKE ?2 ESCAPE '\\' COLLATE NOCASE) AND {visible_person_condition}{gender_filter_sql}{group_filter_sql}"
                 ),
                 params![search, search_pattern],
                 |row| row.get(0),
@@ -10220,7 +10343,7 @@ impl Person {
             } else {
                 Some(
                     conn.query_row(
-                        &format!("SELECT COUNT(*) FROM persons p WHERE {visible_person_condition}{gender_filter_sql}"),
+                        &format!("SELECT COUNT(*) FROM persons p WHERE {visible_person_condition}{gender_filter_sql}{group_filter_sql}"),
                         [],
                         |row| row.get::<_, i64>(0),
                     )
@@ -10235,7 +10358,7 @@ impl Person {
             .map(|person_id| {
                 conn.query_row(
                     &format!(
-                        "SELECT EXISTS(SELECT 1 FROM persons p WHERE p.id = ?1 AND {visible_person_condition}{gender_filter_sql})"
+                        "SELECT EXISTS(SELECT 1 FROM persons p WHERE p.id = ?1 AND {visible_person_condition}{gender_filter_sql}{group_filter_sql})"
                     ),
                     params![person_id],
                     |row| row.get::<_, i64>(0),
@@ -10255,12 +10378,13 @@ impl Person {
         let query = format!(
             "SELECT p.id, p.name, COUNT(DISTINCT a.id) as count, p.thumbnail,
                     COUNT(f.id) as face_count, COALESCE(SUM(f.locked), 0) as locked_faces,
-                    p.pin_order, p.gender
+                    p.pin_order, p.gender, p.group_id, g.name
              FROM persons p
              JOIN faces f ON f.person_id = p.id
+             LEFT JOIN person_groups g ON g.id = p.group_id
              JOIN afiles a ON a.id = f.file_id
              JOIN afolders b ON b.id = a.folder_id
-             WHERE (?1 = '' OR COALESCE(p.name, '') LIKE ?2 ESCAPE '\\' COLLATE NOCASE){}{gender_filter_sql}
+             WHERE (?1 = '' OR COALESCE(p.name, '') LIKE ?2 ESCAPE '\\' COLLATE NOCASE){}{gender_filter_sql}{group_filter_sql}
              GROUP BY p.id
              ORDER BY p.pin_order DESC, {order_clause}
              LIMIT ?3 OFFSET ?4",
@@ -10281,6 +10405,8 @@ impl Person {
                     locked_faces: row.get(5)?,
                     pin_order: row.get(6)?,
                     gender: row.get(7)?,
+                    group_id: row.get(8)?,
+                    group_name: row.get(9)?,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -10559,6 +10685,14 @@ impl Person {
     /// faces detached (or deleted) while the person row survives.
     pub fn delete(person_id: i64, keep_faces: bool) -> Result<PersonDeleteResult, String> {
         let conn = open_conn()?;
+        Self::delete_on(&conn, person_id, keep_faces)
+    }
+
+    fn delete_on(
+        conn: &Connection,
+        person_id: i64,
+        keep_faces: bool,
+    ) -> Result<PersonDeleteResult, String> {
         let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
 
         let mut result = PersonDeleteResult {
@@ -10575,6 +10709,12 @@ impl Person {
                 )
                 .map_err(|e| e.to_string())?;
         } else {
+            tx.execute(
+                "UPDATE afiles SET has_faces = 0
+                 WHERE id IN (SELECT file_id FROM faces WHERE person_id = ?1)",
+                params![person_id],
+            )
+            .map_err(|e| e.to_string())?;
             result.deleted_faces = tx
                 .execute("DELETE FROM faces WHERE person_id = ?1", params![person_id])
                 .map_err(|e| e.to_string())?;
@@ -10590,6 +10730,10 @@ impl Person {
 
     /// Create a new person (usually from face clustering)
     pub fn create(name: Option<&str>) -> Result<i64, String> {
+        let conn = open_conn()?;
+        Self::create_on(&conn, name)
+    }
+
     /// Whether a person row exists - used to reject operations on stale ids.
     fn exists_on(conn: &Connection, person_id: i64) -> Result<bool, String> {
         conn.query_row(
@@ -10970,7 +11114,7 @@ impl Person {
         )
         .map_err(|e| e.to_string())?;
         conn.execute(
-            "UPDATE persons SET gender = ?1 WHERE id = ?2",
+            "UPDATE persons SET gender = ?1, gender_manual = 1 WHERE id = ?2",
             params![gender, person_id],
         )
         .map_err(|e| e.to_string())?;
@@ -10980,6 +11124,16 @@ impl Person {
     /// Re-derive a person's gender as the majority vote of its faces. Faces with
     /// gender 0 (unknown) do not vote; a person with no known face keeps gender 0.
     pub fn refresh_gender_on(conn: &Connection, person_id: i64) -> Result<(), String> {
+        let is_manual: bool = conn
+            .query_row(
+                "SELECT gender_manual != 0 FROM persons WHERE id = ?1",
+                params![person_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .unwrap_or(false);
+        if is_manual { return Ok(()); }
         let gender: i64 = conn
             .query_row(
                 "SELECT gender FROM faces WHERE person_id = ?1 AND gender != ?2
@@ -12611,31 +12765,25 @@ fn create_db_internal() -> Result<(), String> {
             pin_order INTEGER NOT NULL DEFAULT 0,
             gender INTEGER NOT NULL DEFAULT 0,
             gender_confidence REAL NOT NULL DEFAULT 0,
+            gender_manual INTEGER NOT NULL DEFAULT 0,
+            group_id INTEGER REFERENCES person_groups(id) ON DELETE SET NULL,
             created_at INTEGER
         )",
         [],
     )
     .map_err(|e| e.to_string())?;
+    let _ = conn.execute("ALTER TABLE persons ADD COLUMN group_id INTEGER REFERENCES person_groups(id) ON DELETE SET NULL", []);
 
     // Migration: add thumbnail column if not exists (for existing databases)
     let _ = conn.execute("ALTER TABLE persons ADD COLUMN thumbnail BLOB", []);
     // Gender: 0 = other/unknown, 1 = female, 2 = male. Added so the People
     // sidebar can group people by gender; existing libraries start unlabelled.
-    let _ = conn.execute("ALTER TABLE persons ADD COLUMN gender_confidence REAL NOT NULL DEFAULT 0", []);
-    let _ = conn.execute(
-        "ALTER TABLE persons ADD COLUMN gender INTEGER NOT NULL DEFAULT 0",
-        [],
-    );
-    // Existing persons keep their normal sort order until explicitly pinned.
-    let _ = conn.execute(
-        "ALTER TABLE persons ADD COLUMN pin_order INTEGER NOT NULL DEFAULT 0",
-        [],
-    );
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_persons_name ON persons(name)",
         [],
     )
     .map_err(|e| e.to_string())?;
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_persons_group_id ON persons(group_id)", []).map_err(|e| e.to_string())?;
 
     // faces table (for face recognition)
     conn.execute(
@@ -12656,20 +12804,6 @@ fn create_db_internal() -> Result<(), String> {
     )
     .map_err(|e| e.to_string())?;
 
-    // Migration: add locked column if not exists (for existing databases).
-    // Faces are unlocked by default: a grouping that came from clustering is not a
-    // user decision, so re-clustering is still allowed to change it.
-    let _ = conn.execute(
-        "ALTER TABLE faces ADD COLUMN locked INTEGER NOT NULL DEFAULT 0",
-        [],
-    );
-    // Gender per face: 0 = unknown/other, 1 = female, 2 = male. The indexing
-    // pipeline fills it from the optional genderage.onnx model; old faces start at 0.
-    let _ = conn.execute(
-        "ALTER TABLE faces ADD COLUMN gender INTEGER NOT NULL DEFAULT 0",
-        [],
-    );
-    let _ = conn.execute("ALTER TABLE faces ADD COLUMN gender_confidence REAL NOT NULL DEFAULT 0", []);
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_faces_file_id ON faces(file_id)",
         [],
@@ -13612,10 +13746,13 @@ mod batch_rename_tests {
             CREATE UNIQUE INDEX uidx_afiles_folder_id_name ON afiles(folder_id, name);
             INSERT INTO afiles VALUES(1,1,'Trip_1.jpg','old1',5),(2,1,'Trip_2.jpg','old2',4),(3,1,'taken.jpg','old3',3);").unwrap();
         conn.execute_batch(
-            "CREATE TABLE persons (
+            "CREATE TABLE person_groups (id INTEGER PRIMARY KEY, name TEXT, gender_seed INTEGER, is_default INTEGER DEFAULT 0);
+             INSERT INTO person_groups VALUES (1, 'Family', NULL, 1);
+             CREATE TABLE persons (
                  id INTEGER PRIMARY KEY AUTOINCREMENT,
                  name TEXT, cover_face_id INTEGER, thumbnail BLOB,
                  pin_order INTEGER NOT NULL DEFAULT 0, gender INTEGER NOT NULL DEFAULT 0, gender_confidence REAL NOT NULL DEFAULT 0,
+                 gender_manual INTEGER NOT NULL DEFAULT 0, group_id INTEGER,
                  created_at INTEGER
              );
              CREATE TABLE faces (
@@ -13644,6 +13781,8 @@ mod batch_rename_tests {
         conn.prepare("SELECT name, name_pinyin, rating FROM afiles ORDER BY id").unwrap()
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).unwrap()
             .collect::<Result<_, _>>().unwrap()
+    }
+
     fn person_ids(conn: &Connection) -> Vec<i64> {
         let mut stmt = conn.prepare("SELECT id FROM persons ORDER BY id").unwrap();
         let ids = stmt
@@ -13753,7 +13892,7 @@ mod batch_rename_tests {
             let mut actual = Vec::new();
             for offset in 0..4 {
                 let page = Person::get_page_on(&conn, &PersonPageRequest {
-                    sort, offset, limit: 1, search: String::new(), gender: None, refresh_summary: None,
+                    sort, offset, limit: 1, search: String::new(), gender: None, group_id: None, refresh_summary: None,
                 }).unwrap();
                 assert_eq!(page.total, 4);
                 assert_eq!(page.has_more, offset < 3);
@@ -13772,7 +13911,7 @@ mod batch_rename_tests {
         Person::set_pinned_on(&conn, 3, true).unwrap();
         Person::set_pinned_on(&conn, 4, true).unwrap(); // Empty persons stay hidden.
         let request = PersonPageRequest {
-            sort: 0, offset: 0, limit: 100, search: "a".to_string(), gender: None,
+            sort: 0, offset: 0, limit: 100, search: "a".to_string(), gender: None, group_id: None,
             refresh_summary: Some(PersonPageRefreshSummary { selected_person_id: Some(3) }),
         };
         let page = Person::get_page_on(&conn, &request).unwrap();
@@ -15301,7 +15440,7 @@ mod directory_scan_tests {
         conn.execute_batch("PRAGMA user_version=25;").unwrap();
         crate::t_migration::check_and_migrate(&conn).unwrap();
         crate::t_migration::check_and_migrate(&conn).unwrap();
-        assert_eq!(conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0)).unwrap(), 28);
+        assert_eq!(conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0)).unwrap(), 30);
         let history = FolderScanCounts { skipped_count: 95, skipped_size: 950, failed_count: 2, failed_size: 20 };
         assert_eq!(FolderScanState::album_counts(id).unwrap(), history);
         assert_eq!(FolderScanState::directory_scan_failed(root.id.unwrap()).unwrap(), Some(false));
@@ -15394,10 +15533,13 @@ mod person_gender_tests {
     fn fixture() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(
-            "CREATE TABLE persons (
+            "CREATE TABLE person_groups (id INTEGER PRIMARY KEY, name TEXT, gender_seed INTEGER, is_default INTEGER DEFAULT 0);
+             INSERT INTO person_groups VALUES (1, 'Family', NULL, 1);
+             CREATE TABLE persons (
                  id INTEGER PRIMARY KEY AUTOINCREMENT,
                  name TEXT, cover_face_id INTEGER, thumbnail BLOB,
                  pin_order INTEGER NOT NULL DEFAULT 0, gender INTEGER NOT NULL DEFAULT 0, gender_confidence REAL NOT NULL DEFAULT 0,
+                 gender_manual INTEGER NOT NULL DEFAULT 0, group_id INTEGER,
                  created_at INTEGER
              );
              CREATE TABLE faces (
@@ -15475,6 +15617,55 @@ mod person_gender_tests {
     }
 
     #[test]
+    fn manual_override_survives_new_unknown_faces_and_other_is_preserved() {
+        let conn = fixture();
+        Person::set_gender_on(&conn, 1, Person::GENDER_FEMALE).unwrap();
+        conn.execute(
+            "INSERT INTO faces (file_id, bbox, person_id, gender, gender_confidence, created_at)
+             VALUES (7, '{}', 1, 0, 0, 0)",
+            [],
+        )
+        .unwrap();
+        Person::refresh_gender_on(&conn, 1).unwrap();
+        assert_eq!(gender_of(&conn, 1), Person::GENDER_FEMALE);
+
+        Person::set_gender_on(&conn, 1, Person::GENDER_OTHER).unwrap();
+        conn.execute(
+            "UPDATE faces SET gender = 2, gender_confidence = 1 WHERE id = 7",
+            [],
+        )
+        .unwrap();
+        Person::refresh_gender_on(&conn, 1).unwrap();
+        assert_eq!(gender_of(&conn, 1), Person::GENDER_OTHER);
+    }
+
+    #[test]
+    fn deleting_person_faces_resets_file_face_scan_state() {
+        let conn = fixture();
+        conn.execute_batch(
+            "ALTER TABLE afiles ADD COLUMN has_faces INTEGER DEFAULT 1;
+             UPDATE afiles SET has_faces = 1;",
+        )
+        .unwrap();
+        Person::delete_on(&conn, 1, false).unwrap();
+
+        let unprocessed: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM afiles WHERE id IN (1, 2, 3) AND (has_faces IS NULL OR has_faces = 0)",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(unprocessed, 3);
+        assert_eq!(
+            conn.query_row("SELECT has_faces FROM afiles WHERE id = 4", [], |row| row.get::<_, i64>(0))
+                .unwrap(),
+            1,
+            "files owned by another person stay marked as scanned"
+        );
+    }
+
+    #[test]
     fn page_filter_groups_by_female_male_other() {
         let conn = fixture();
         Person::refresh_gender_on(&conn, 1).unwrap();
@@ -15487,6 +15678,7 @@ mod person_gender_tests {
                 limit: 100,
                 search: String::new(),
                 gender,
+                group_id: None,
                 refresh_summary: None,
             })
             .unwrap()

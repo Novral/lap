@@ -846,6 +846,24 @@
     }
   },
   "person": {
+    "group": {
+          "title": "分组",
+          "create": "新建分组",
+          "add": "添加分组",
+          "create_title": "新建分组",
+          "create_hint": "为此性别创建分组。未分组且性别匹配的人物会自动归入该组。",
+          "name_placeholder": "分组名称",
+          "ungrouped": "未分组",
+          "create_from_gender": "按性别创建分组",
+          "assign": "分组",
+          "delete": "删除分组",
+          "defaults": {
+                "family": "家人",
+                "friends": "朋友",
+                "classmates": "同学",
+                "other": "其他"
+          }
+    },
     "cover": {
       "done": "已设为人物封面",
       "failed": "设置人物封面失败"

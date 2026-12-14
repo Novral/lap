@@ -209,6 +209,16 @@ fn get_migrations() -> Vec<Migration> {
             description: "Stored IPTC Core location metadata",
             sql: "",
         },
+        Migration {
+            version: 29,
+            description: "Person locks, gender and pinning",
+            sql: "",
+        },
+        Migration {
+            version: 30,
+            description: "User-defined person groups",
+            sql: "",
+        },
     ]
 }
 
@@ -283,6 +293,15 @@ fn table_has_column(conn: &Connection, table: &str, column: &str) -> Result<bool
     }
 
     Ok(false)
+}
+
+fn table_exists(conn: &Connection, table: &str) -> Result<bool, String> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
+        [table],
+        |row| row.get(0),
+    )
+    .map_err(|e| e.to_string())
 }
 
 pub fn check_and_migrate(conn: &Connection) -> Result<(), String> {
@@ -636,6 +655,52 @@ pub fn check_and_migrate(conn: &Connection) -> Result<(), String> {
                 }
                 tx.pragma_update(None, "user_version", migration.version).map_err(|e| e.to_string())?;
                 tx.commit().map_err(|e| e.to_string())?;
+            } else if migration.version == 29 {
+                let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+                for (table, column, definition) in [
+                    ("persons", "pin_order", "INTEGER NOT NULL DEFAULT 0"),
+                    ("persons", "gender", "INTEGER NOT NULL DEFAULT 0"),
+                    ("persons", "gender_confidence", "REAL NOT NULL DEFAULT 0"),
+                    ("persons", "gender_manual", "INTEGER NOT NULL DEFAULT 0"),
+                    ("faces", "locked", "INTEGER NOT NULL DEFAULT 0"),
+                    ("faces", "gender", "INTEGER NOT NULL DEFAULT 0"),
+                    ("faces", "gender_confidence", "REAL NOT NULL DEFAULT 0"),
+                ] {
+                    if table_exists(&tx, table)? && !table_has_column(&tx, table, column)? {
+                        tx.execute(
+                            &format!("ALTER TABLE {table} ADD COLUMN {column} {definition}"),
+                            [],
+                        )
+                        .map_err(|e| format!("Migration 29 failed adding {table}.{column}: {e}"))?;
+                    }
+                }
+                tx.pragma_update(None, "user_version", migration.version).map_err(|e| e.to_string())?;
+                tx.commit().map_err(|e| e.to_string())?;
+            } else if migration.version == 30 {
+                let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+                tx.execute_batch(
+                    "CREATE TABLE IF NOT EXISTS person_groups (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        name TEXT NOT NULL UNIQUE,
+                        gender_seed INTEGER,
+                        is_default INTEGER NOT NULL DEFAULT 0
+                    );",
+                )
+                .map_err(|e| format!("Migration 30 failed creating person groups: {e}"))?;
+                if table_exists(&tx, "persons")? && !table_has_column(&tx, "persons", "group_id")? {
+                    tx.execute("ALTER TABLE persons ADD COLUMN group_id INTEGER REFERENCES person_groups(id) ON DELETE SET NULL", [])
+                        .map_err(|e| format!("Migration 30 failed adding persons.group_id: {e}"))?;
+                }
+                if table_exists(&tx, "persons")? {
+                    tx.execute("CREATE INDEX IF NOT EXISTS idx_persons_group_id ON persons(group_id)", [])
+                        .map_err(|e| format!("Migration 30 failed creating group index: {e}"))?;
+                }
+                for name in ["Family", "Friends", "Classmates", "Other"] {
+                    tx.execute("INSERT OR IGNORE INTO person_groups(name, gender_seed, is_default) VALUES (?1, NULL, 1)", [name])
+                        .map_err(|e| format!("Migration 30 failed seeding groups: {e}"))?;
+                }
+                tx.pragma_update(None, "user_version", migration.version).map_err(|e| e.to_string())?;
+                tx.commit().map_err(|e| e.to_string())?;
             } else if migration.version == 21 {
                 migrate_tag_tree(conn)?;
             } else if !migration.sql.trim().is_empty() {
@@ -778,11 +843,11 @@ mod album_filter_migration_tests {
         assert!(!has_exclusion_index(&conn));
         check_and_migrate(&conn).unwrap();
         assert!(has_exclusion_index(&conn));
-        assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 28);
+        assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 30);
         // Running again changes nothing.
         check_and_migrate(&conn).unwrap();
         assert!(has_exclusion_index(&conn));
-        assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 28);
+        assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 30);
     }
 
     #[test]
@@ -847,7 +912,7 @@ mod album_filter_migration_tests {
         // Simulate migration completing before the version was persisted.
         conn.execute_batch("PRAGMA user_version=17;").unwrap();
         check_and_migrate(&conn).unwrap();
-        assert_eq!(conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0)).unwrap(),28);
+        assert_eq!(conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0)).unwrap(),30);
     }
 
     #[test]
@@ -864,7 +929,7 @@ mod album_filter_migration_tests {
         // Simulate migration completing before the version was persisted.
         conn.execute_batch("PRAGMA user_version=18;").unwrap();
         check_and_migrate(&conn).unwrap();
-        assert_eq!(conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0)).unwrap(), 28);
+        assert_eq!(conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0)).unwrap(), 30);
     }
 
     #[test]
@@ -881,7 +946,7 @@ mod album_filter_migration_tests {
         conn.execute_batch("UPDATE afiles SET e_title='Existing'; PRAGMA user_version=21;").unwrap();
         check_and_migrate(&conn).unwrap();
         assert_eq!(conn.query_row("SELECT e_title FROM afiles", [], |r| r.get::<_,String>(0)).unwrap(), "Existing");
-        assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_,i32>(0)).unwrap(), 28);
+        assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_,i32>(0)).unwrap(), 30);
     }
 
     #[test]
@@ -898,7 +963,7 @@ mod album_filter_migration_tests {
         check_and_migrate(&conn).unwrap();
         assert_eq!(conn.query_row("SELECT e_city, e_country_code FROM afiles", [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).unwrap(), ("Kyoto".into(), "JP".into()));
         assert_eq!(conn.query_row("SELECT metadata_pending FROM afiles", [], |r| r.get::<_, i32>(0)).unwrap(), 0);
-        assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i32>(0)).unwrap(), 28);
+        assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i32>(0)).unwrap(), 30);
     }
 
     fn simulate_existing_iptc_columns(conn: &Connection) {
@@ -906,6 +971,34 @@ mod album_filter_migration_tests {
         for column in crate::metadata::schema::IPTC_LOCATION_COLUMNS {
             conn.execute(&format!("ALTER TABLE afiles ADD COLUMN {column} TEXT"), []).unwrap();
         }
+    }
+
+    #[test]
+    fn person_schema_migration_adds_feature_columns_to_existing_tables() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE persons(id INTEGER PRIMARY KEY, name TEXT);
+             CREATE TABLE faces(id INTEGER PRIMARY KEY, person_id INTEGER);
+             INSERT INTO persons(id, name) VALUES (7, 'Ada');
+             INSERT INTO faces(id, person_id) VALUES (11, 7);
+             PRAGMA user_version=28;",
+        ).unwrap();
+
+        check_and_migrate(&conn).unwrap();
+
+        assert_eq!(conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0)).unwrap(), 30);
+        assert_eq!(conn.query_row("SELECT pin_order + gender + gender_confidence + gender_manual FROM persons WHERE id=7", [], |row| row.get::<_, i64>(0)).unwrap(), 0);
+        assert_eq!(conn.query_row("SELECT locked + gender + gender_confidence FROM faces WHERE id=11", [], |row| row.get::<_, i64>(0)).unwrap(), 0);
+        check_and_migrate(&conn).unwrap();
+        assert_eq!(conn.query_row("SELECT COUNT(*) FROM persons", [], |row| row.get::<_, i64>(0)).unwrap(), 1);
+    }
+
+    #[test]
+    fn person_schema_migration_skips_absent_person_tables() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE afiles(id INTEGER PRIMARY KEY); PRAGMA user_version=28;").unwrap();
+        check_and_migrate(&conn).unwrap();
+        assert_eq!(conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0)).unwrap(), 30);
     }
 }
 

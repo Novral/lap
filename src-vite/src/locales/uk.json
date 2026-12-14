@@ -807,6 +807,24 @@
     }
   },
   "person": {
+    "group": {
+          "title": "Groups",
+          "create": "Create group",
+          "add": "Add group",
+          "create_title": "Create group",
+          "create_hint": "Create a group for this gender. Unassigned people with this gender will be moved into it.",
+          "name_placeholder": "Group name",
+          "ungrouped": "Ungrouped",
+          "create_from_gender": "Create from gender",
+          "assign": "Group",
+          "delete": "Delete group",
+          "defaults": {
+                "family": "Family",
+                "friends": "Friends",
+                "classmates": "Classmates",
+                "other": "Other"
+          }
+    },
     "cover": {
       "done": "Обкладинку особи оновлено",
       "failed": "Не вдалося задати обкладинку особи"

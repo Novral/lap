@@ -17,7 +17,7 @@ use crate::metadata::apple_sidecar::{
 use crate::t_similar;
 use crate::t_sqlite::{
     ACamera, ACollection, ACollectionOrder, ACollectionSelectionCount, AFile, AFileCollection, AFolder, ALens, ALocation, ATag, ATagFileState,
-    ATagSelectionCount, AThumb, ATimeLine, Album, AlbumDisplayOrder, GroupedQueryResult, ImageSearchParams, Person,
+    ATagSelectionCount, AThumb, ATimeLine, Album, AlbumDisplayOrder, Face, GroupedQueryResult, ImageSearchParams, Person,
     PersonPage, PersonPageRequest, QueryParams, SmartQueryParams,
 };
 use crate::t_storage;
@@ -5650,6 +5650,26 @@ pub fn set_faces_locked(face_ids: Vec<i64>, locked: bool) -> Result<usize, Strin
 pub fn set_person_gender(person_id: i64, gender: i64) -> Result<(), String> {
     Person::set_gender(person_id, gender)
         .map_err(|e| format!("Error while setting person gender: {}", e))
+}
+
+#[tauri::command]
+pub fn get_person_groups() -> Result<Vec<t_sqlite::PersonGroup>, String> {
+    Person::list_groups()
+}
+
+#[tauri::command]
+pub fn create_person_group(name: String, gender_seed: Option<i64>) -> Result<t_sqlite::PersonGroup, String> {
+    Person::create_group(&name, gender_seed)
+}
+
+#[tauri::command]
+pub fn delete_person_group(group_id: i64) -> Result<bool, String> {
+    Person::delete_group(group_id)
+}
+
+#[tauri::command]
+pub fn assign_person_group(person_id: i64, group_id: Option<i64>) -> Result<bool, String> {
+    Person::assign_group(person_id, group_id)
 }
 
 /// Return recent face samples for manually evaluating gender accuracy.

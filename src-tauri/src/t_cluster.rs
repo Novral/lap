@@ -182,7 +182,10 @@ where
         rows.into_iter().partition(|row| scope.covers(row));
     if free.is_empty() {
         // A re-scan with nothing new to place must not touch the library at all.
-        return Ok(ClusterOutcome::default());
+        return Ok(ClusterOutcome {
+            total_persons: count_assigned_persons(conn)?,
+            ..ClusterOutcome::default()
+        });
     }
 
     // 2. Compact list of the faces that can be compared - (face_id, file_id) plus its
@@ -199,7 +202,10 @@ where
     }
     let n = slim_faces.len();
     if n == 0 {
-        return Ok(ClusterOutcome::default());
+        return Ok(ClusterOutcome {
+            total_persons: count_assigned_persons(conn)?,
+            ..ClusterOutcome::default()
+        });
     }
 
     // 3. Build K-NN Graph with early Top-K pruning
@@ -414,6 +420,15 @@ where
         total_persons: result.persons,
         cancelled: false,
     })
+}
+
+fn count_assigned_persons(conn: &Connection) -> Result<usize, String> {
+    conn.query_row(
+        "SELECT COUNT(DISTINCT person_id) FROM faces WHERE person_id IS NOT NULL",
+        [],
+        |row| row.get::<_, usize>(0),
+    )
+    .map_err(|e| e.to_string())
 }
 
 /// One normalized centroid per person that stays put, built from that person's faces.
@@ -658,6 +673,20 @@ mod clustering_tests {
         assert_eq!(owner_of(&conn, 1), owner_of(&conn, 2));
         assert_eq!(owner_of(&conn, 3), owner_of(&conn, 4));
         assert_ne!(owner_of(&conn, 2), owner_of(&conn, 4));
+    }
+
+    #[test]
+    fn all_locked_faces_report_existing_person_count() {
+        let conn = fixture(&[
+            (1, 1, 0.0, Some(1), true),
+            (2, 2, 5.0, Some(1), true),
+            (3, 3, 90.0, Some(2), true),
+        ]);
+
+        let outcome = run(&conn, ClusterScope::Unlocked);
+
+        assert_eq!(outcome.total_persons, 2);
+        assert_eq!(outcome.assigned_faces, 0);
     }
 
     #[test]

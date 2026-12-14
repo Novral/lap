@@ -2332,13 +2332,7 @@ export async function mergePersons(sourcePersonIds, targetPersonId) {
 // Move `faceIds` (which must all currently belong to `personId`) into a brand new person,
 // optionally named `name`. Returns { source_person_id, new_person_id, moved_faces, source_deleted }.
 export async function splitPerson(personId, faceIds, name = null) {
-  try {
-    const result = await invoke('split_person', { personId, faceIds, name });
-    return result;
-  } catch (error) {
-    console.error('Failed to split person:', error);
-  }
-  return null;
+  return await invoke('split_person', { personId, faceIds, name });
 }
 
 // move faces to another person
@@ -2362,6 +2356,26 @@ export async function setPersonGender(personId, gender) {
     console.error('Failed to set person gender:', error);
     return null;
   }
+}
+
+export async function getPersonGroups() {
+  try { return await invoke('get_person_groups'); }
+  catch (error) { console.error('Failed to get person groups:', error); return null; }
+}
+
+export async function createPersonGroup(name, genderSeed = null) {
+  try { return await invoke('create_person_group', { name, genderSeed }); }
+  catch (error) { console.error('Failed to create person group:', error); return null; }
+}
+
+export async function deletePersonGroup(groupId) {
+  try { return await invoke('delete_person_group', { groupId }); }
+  catch (error) { console.error('Failed to delete person group:', error); return null; }
+}
+
+export async function assignPersonGroup(personId, groupId) {
+  try { return await invoke('assign_person_group', { personId, groupId }); }
+  catch (error) { console.error('Failed to assign person group:', error); return null; }
 }
 
 // Pin or unpin a person. New pins sort ahead of earlier ones.

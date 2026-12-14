@@ -497,7 +497,7 @@
             @comment-all="openCommentEditor"
             @rotate-all="clickRotate"
             :show-person-actions="personSelectionActive"
-            :person-actions-disabled="personSelectionFaces.length === 0"
+            :person-actions-disabled="isRefreshingPersonSelectionFaces || isSplittingPersonSelection || isLockingPersonSelection || selectedCount === 0"
             :person-faces-all-locked="personFacesAllLocked"
             @split-person="splitPersonFromSelection"
             @toggle-person-lock="togglePersonSelectionLock"
@@ -785,7 +785,8 @@ import { getAlbum, getAllAlbums, recountAlbum, getQueryCountAndSum as apiGetQuer
          getAllTags, getTagName, indexAlbum, listenIndexProgress, listenIndexFinished, setAlbumCover, setDesktopWallpaper,
          updateFileInfo, refreshFileInfo, changeVideoThumbnail, getSupportedFormatExtensions, importFiles, importUrl, importFileBytes, getDragPayload, importClipboard, addFileToDb, checkFileExists, checkFileAccessibility, isCloudOnlyFile, selectFolder, getFacesForFile, listenFaceIndexProgress,
          openFilesWithApp, getAppConfig, setLastSelectedItemIndex,
-         dedupDelete, getQueryFilePosition as apiGetQueryFilePosition, getFolderSearchExcluded,
+         dedupDelete, getPersonFacesInFiles, splitPerson, setFacesLocked,
+         getQueryFilePosition as apiGetQueryFilePosition, getFolderSearchExcluded,
          listCollections, createCollection, addFilesToCollection, removeFilesFromCollection, getFileCollections, getCollectionCountAndSum as apiGetCollectionCountAndSum, getCollectionFiles as apiGetCollectionFiles, getCollectionGroupedQueryRows as apiGetCollectionGroupedQueryRows, getCollectionGroupFileIds as apiGetCollectionGroupFileIds, getCollectionQueryFileIds as apiGetCollectionQueryFileIds, isDirectoryAccessible, checkAlbumAccessibility, addTagToFile, saveXmpMetadata } from '@/common/api';
 import { sameTagFilter } from '@/common/tagFilter';
 import { subtreeIds, tagBreadcrumbChain, tagBreadcrumbSegments, formatTagBreadcrumb } from '@/common/tagTree';
@@ -1224,6 +1225,9 @@ watch([selectMode, selectedFilesVersion, selectionPreviewCapacity], () => {
 // photos of this person". These are the faces the panel's person actions apply to - the
 // ones of the browsed person that sit in the selected photos.
 const personSelectionFaces = ref<any[]>([]);
+const isRefreshingPersonSelectionFaces = ref(false);
+const isSplittingPersonSelection = ref(false);
+const isLockingPersonSelection = ref(false);
 let personSelectionFacesRequestId = 0;
 
 const personSelectionActive = computed(() =>
@@ -1240,16 +1244,48 @@ const personFacesAllLocked = computed(() =>
 
 async function refreshPersonSelectionFaces() {
   const requestId = ++personSelectionFacesRequestId;
-  if (!personSelectionActive.value || selectedFileIds.size === 0) {
+  const fileIds = currentPersonSelectionFileIds();
+
+  if (!personSelectionActive.value || fileIds.length === 0) {
     personSelectionFaces.value = [];
+    isRefreshingPersonSelectionFaces.value = false;
     return;
   }
 
+  isRefreshingPersonSelectionFaces.value = true;
+  try {
+    const faces = await loadPersonSelectionFaces(fileIds);
+    if (requestId !== personSelectionFacesRequestId) return;
+    personSelectionFaces.value = Array.isArray(faces) ? faces : [];
+  } finally {
+    if (requestId === personSelectionFacesRequestId) {
+      isRefreshingPersonSelectionFaces.value = false;
+    }
+  }
+}
+
+async function loadPersonSelectionFaces(fileIds?: number[]) {
   const personId = Number(libConfig.person?.id || 0);
-  const fileIds = Array.from(selectedFileIds).map(Number).filter(id => id > 0);
-  const faces = await getPersonFacesInFiles(personId, fileIds);
-  if (requestId !== personSelectionFacesRequestId) return;
-  personSelectionFaces.value = Array.isArray(faces) ? faces : [];
+  if (!personSelectionActive.value || personId <= 0) return [];
+
+  const selectedIds = fileIds ?? currentPersonSelectionFileIds();
+  if (selectedIds.length === 0) return [];
+
+  const faces = await getPersonFacesInFiles(personId, selectedIds);
+  return Array.isArray(faces) ? faces : [];
+}
+
+function currentPersonSelectionFileIds() {
+  const selectedIds = new Set<number>();
+  for (const id of selectedFileIds) {
+    const fileId = Number(id);
+    if (fileId > 0) selectedIds.add(fileId);
+  }
+  for (const file of getActionableSelectedItems()) {
+    const fileId = Number(file?.id || 0);
+    if (fileId > 0) selectedIds.add(fileId);
+  }
+  return Array.from(selectedIds);
 }
 
 watch([personSelectionActive, selectedFilesVersion], () => {
@@ -1267,46 +1303,79 @@ onBeforeUnmount(() => window.removeEventListener(PERSON_CONTENT_CHANGED, onPerso
 // Move the browsed person's faces out of the selected photos into a new person.
 async function splitPersonFromSelection() {
   const personId = Number(libConfig.person?.id || 0);
-  const faceIds = personSelectionFaces.value.map((face: any) => Number(face.id)).filter(id => id > 0);
-  if (!personId || faceIds.length === 0) {
-    toast.error(t('person.batch.no_faces', { name: personDisplayName(libConfig.person, t) }));
-    return;
-  }
+  const selectedIds = currentPersonSelectionFileIds();
+  if (isSplittingPersonSelection.value) return;
+  isSplittingPersonSelection.value = true;
+  try {
+    if (!personId || selectedIds.length === 0) {
+      toast.error(t('person.batch.no_faces', { name: personDisplayName(libConfig.person, t) }));
+      return;
+    }
 
-  const result = await splitPerson(personId, faceIds);
-  if (!result) {
-    toast.error(t('person.split.failed'));
-    return;
-  }
+    const faces = await loadPersonSelectionFaces(selectedIds);
+    personSelectionFaces.value = faces;
+    const faceIds = faces.map((face: any) => Number(face.id)).filter(id => id > 0);
+    if (faceIds.length === 0) {
+      console.warn('Person split found no matching faces', { personId, fileIds: selectedIds });
+      toast.error(t('person.batch.no_faces', { name: personDisplayName(libConfig.person, t) }));
+      return;
+    }
 
-  toast.success(t('person.split.done'));
-  await refreshPersonSelectionFaces();
-  // the photos that no longer show this person drop out of the current list
-  await updateContent(true);
-  notifyPersonsChanged();
+    const result = await splitPerson(personId, faceIds);
+    if (!result) throw new Error(t('person.split.failed'));
+
+    toast.success(t('person.split.done'));
+    if (result.source_deleted && libConfig.person) {
+      libConfig.person.id = null;
+      libConfig.person.name = null;
+    }
+    notifyPersonsChanged();
+    if (!result.source_deleted) {
+      await refreshPersonSelectionFaces();
+      // The photos that no longer show this person drop out of the current list.
+      await updateContent(true);
+    }
+  } catch (error) {
+    console.error('Failed to split selected person faces:', error);
+    toast.error(`${t('person.split.failed')}: ${String(error)}`);
+  } finally {
+    isSplittingPersonSelection.value = false;
+  }
 }
 
 // Lock or unlock the browsed person's faces in the selected photos: locked faces stay on
 // their person when the library is re-clustered.
 async function togglePersonSelectionLock() {
-  const faceIds = personSelectionFaces.value.map((face: any) => Number(face.id)).filter(id => id > 0);
-  if (faceIds.length === 0) {
-    toast.error(t('person.batch.no_faces', { name: personDisplayName(libConfig.person, t) }));
-    return;
-  }
+  if (isLockingPersonSelection.value) return;
+  isLockingPersonSelection.value = true;
+  try {
+    const selectedIds = currentPersonSelectionFileIds();
+    const faces = await loadPersonSelectionFaces(selectedIds);
+    personSelectionFaces.value = faces;
+    const faceIds = faces.map((face: any) => Number(face.id)).filter(id => id > 0);
+    if (faceIds.length === 0) {
+      toast.error(t('person.batch.no_faces', { name: personDisplayName(libConfig.person, t) }));
+      return;
+    }
 
-  const locked = !personFacesAllLocked.value;
-  const changed = await setFacesLocked(faceIds, locked);
-  if (changed === null) {
+    const locked = !faces.every((face: any) => face.locked);
+    const changed = await setFacesLocked(faceIds, locked);
+    if (changed === null) {
+      toast.error(t('person.lock.failed'));
+      return;
+    }
+
+    personSelectionFaces.value = faces.map((face: any) => ({ ...face, locked }));
+    toast.success(t(locked ? 'person.batch.locked_done' : 'person.batch.unlocked_done', {
+      count: faceIds.length.toLocaleString(),
+    }));
+    notifyPersonsChanged();
+  } catch (error) {
+    console.error('Failed to lock selected person faces:', error);
     toast.error(t('person.lock.failed'));
-    return;
+  } finally {
+    isLockingPersonSelection.value = false;
   }
-
-  personSelectionFaces.value = personSelectionFaces.value.map((face: any) => ({ ...face, locked }));
-  toast.success(t(locked ? 'person.batch.locked_done' : 'person.batch.unlocked_done', {
-    count: faceIds.length.toLocaleString(),
-  }));
-  notifyPersonsChanged();
 }
 
 // Face entries of a photo's context menu (People view): split this photo's faces of the
@@ -1316,7 +1385,12 @@ async function runFaceAction(action: string) {
   const outcome = await runPersonFaceMenuAction(action, Number(file?.id || 0), t);
   if (!outcome.done) return;
 
+  if (outcome.sourceDeleted) {
+    libConfig.person.id = null;
+    libConfig.person.name = null;
+  }
   notifyPersonsChanged();
+  if (outcome.sourceDeleted) return;
   // the batch panel caches these same faces
   await refreshPersonSelectionFaces();
   if (outcome.reload) {

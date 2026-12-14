@@ -1,5 +1,6 @@
 <template>
   <ModalDialog
+    ref="modalRef"
     :title="$t('person.merge.title')"
     :width="dialogWidth"
     @cancel="close"
@@ -28,7 +29,7 @@
 
       <div
         ref="listRef"
-        class="min-h-64 max-h-[62vh] overflow-y-auto rounded-box p-2 bg-base-100/30 border border-base-content/10 select-none"
+        class="merge-person-list min-h-64 max-h-[62vh] overflow-y-auto rounded-box p-2 bg-base-100/30 border border-base-content/10 select-none"
         @scroll="handleScroll"
       >
         <!-- two columns: twice as many faces on screen while picking who to merge -->
@@ -121,6 +122,7 @@ import { personDisplayName } from '@/common/displayNames';
 import ModalDialog from '@/components/ModalDialog.vue';
 import { useUIStore } from '@/stores/uiStore';
 
+const props = defineProps<{ initialPersonId?: number | null }>();
 const emit = defineEmits(['applied', 'cancel']);
 
 const uiStore = useUIStore();
@@ -129,9 +131,9 @@ const { t } = useI18n();
 
 const persons = ref<any[]>([]);
 const query = ref('');
-// Two columns of 64px faces want ~800px; on a small screen stay inside the viewport
+// Keep two columns while leaving enough width for names and controls.
 // (ModalDialog positions the dialog but never clamps its width).
-const dialogWidth = Math.min(820, Math.max(480, window.innerWidth - 80));
+const dialogWidth = Math.min(680, Math.max(480, window.innerWidth - 80));
 // The people taking part: clicking a row ticks it.
 const checkedIds = ref<number[]>([]);
 // The one that survives; every other ticked person is merged into it and deleted.
@@ -142,6 +144,7 @@ const hasMore = ref(false);
 const applying = ref(false);
 const searchInput = ref<HTMLInputElement | null>(null);
 const listRef = ref<HTMLElement | null>(null);
+const modalRef = ref<{ centerDialog: () => void } | null>(null);
 
 const PAGE_SIZE = 100;
 let requestId = 0;
@@ -182,8 +185,13 @@ function setTarget(personId: number) {
 onMounted(async () => {
   window.addEventListener('keydown', handleKeyDown);
   uiStore.pushInputHandler('MergePersonDialog');
+  if (props.initialPersonId && props.initialPersonId > 0) {
+    checkedIds.value = [props.initialPersonId];
+    targetId.value = props.initialPersonId;
+  }
   await load(true);
   await nextTick();
+  modalRef.value?.centerDialog();
   searchInput.value?.focus();
 });
 
@@ -275,3 +283,21 @@ async function apply() {
   }
 }
 </script>
+
+<style scoped>
+.merge-person-list {
+  scrollbar-width: thin;
+  -ms-overflow-style: auto;
+  scrollbar-color: color-mix(in srgb, currentColor 35%, transparent) transparent;
+}
+
+.merge-person-list::-webkit-scrollbar:vertical {
+  display: block !important;
+  width: 8px !important;
+}
+
+.merge-person-list::-webkit-scrollbar-thumb {
+  border-radius: 9999px;
+  background: color-mix(in srgb, currentColor 35%, transparent);
+}
+</style>

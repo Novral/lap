@@ -69,6 +69,7 @@ export interface PersonFaceActionResult {
   done: boolean;
   /** The photo may have dropped out of the current list (a split changes who is on it). */
   reload: boolean;
+  sourceDeleted?: boolean;
 }
 
 /**
@@ -98,13 +99,19 @@ export async function runPersonFaceMenuAction(
   }
 
   if (action === 'face-not-this-person') {
-    const result = await splitPerson(personId, faceIds);
-    if (!result) {
-      toast.error(t('person.split.failed'));
+    try {
+      const result = await splitPerson(personId, faceIds);
+      if (!result) {
+        toast.error(t('person.split.failed'));
+        return nothing;
+      }
+      toast.success(t('person.split.done'));
+      return { done: true, reload: true, sourceDeleted: result.source_deleted };
+    } catch (error) {
+      console.error('Failed to split person faces from photo:', error);
+      toast.error(`${t('person.split.failed')}: ${String(error)}`);
       return nothing;
     }
-    toast.success(t('person.split.done'));
-    return { done: true, reload: true };
   }
 
   if (action === 'face-toggle-lock') {

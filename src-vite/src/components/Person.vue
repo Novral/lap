@@ -50,21 +50,41 @@
     </div>
 
     <!-- Gender filter: 全部 / 女生 / 男生 / 其他 -->
-    <div class="mx-1 mb-2 flex items-center gap-1 px-1 shrink-0">
-      <button
-        v-for="option in genderFilterOptions"
-        :key="option.value"
-        type="button"
-        :class="[
-          'flex-1 h-6 rounded-box text-xs transition-colors',
-          personGenderFilter === option.value
-            ? 'bg-primary/15 text-primary font-semibold'
-            : 'text-base-content/50 hover:text-base-content/80 hover:bg-base-100/40',
-        ]"
-        @click="setGenderFilter(option.value)"
-      >
-        {{ $t(option.labelKey) }}
-      </button>
+    <div class="mx-1 mb-2 flex flex-col gap-1 px-1 shrink-0">
+      <div class="flex items-center gap-1">
+        <button
+          v-for="option in genderFilterOptions"
+          :key="option.value"
+          type="button"
+          :class="[
+            'flex-1 h-6 rounded-box text-xs transition-colors',
+            personGenderFilter === option.value
+              ? 'bg-primary/15 text-primary font-semibold'
+              : 'text-base-content/50 hover:text-base-content/80 hover:bg-base-100/40',
+          ]"
+          @click="setGenderFilter(option.value)"
+        >{{ $t(option.labelKey) }}</button>
+        <button type="button" class="h-6 px-2 rounded-box text-xs text-base-content/50 hover:bg-base-100/40" :title="$t('person.group.create_from_gender')" :disabled="personGenderFilter === null" @click="createGroupFromGenderFilter">+</button>
+      </div>
+      <div class="flex items-center gap-1 overflow-x-auto">
+        <button
+          type="button"
+          class="h-6 px-2 rounded-box text-xs whitespace-nowrap transition-colors"
+          :class="personGroupFilter === 0 ? 'bg-primary/15 text-primary font-semibold' : 'text-base-content/50 hover:bg-base-100/40'"
+          @click="setGroupFilter(personGroupFilter === 0 ? null : 0)"
+        >{{ $t('person.group.ungrouped') }} <span class="opacity-60">{{ allPersons.filter(person => !person.group_id).length }}</span></button>
+        <button
+          v-for="group in personGroups"
+          :key="group.id"
+          type="button"
+          class="h-6 px-2 rounded-box text-xs whitespace-nowrap transition-colors"
+          :class="personGroupFilter === group.id ? 'bg-primary/15 text-primary font-semibold' : 'text-base-content/50 hover:bg-base-100/40'"
+          @click="setGroupFilter(personGroupFilter === group.id ? null : group.id)"
+        >{{ groupLabel(group) }} <span class="opacity-60">{{ group.count }}</span></button>
+        <button type="button" class="h-6 px-2 rounded-box text-xs text-base-content/50 hover:bg-base-100/40" @click="startCreateGroup">
+          {{ $t('person.group.add') }}
+        </button>
+      </div>
     </div>
 
     <!-- Person List -->
@@ -110,6 +130,7 @@
               <span class="sidebar-item-label" @dblclick.stop="startRenamePerson(person)">
                 {{ getPersonDisplayName(person) }}
               </span>
+              <span v-if="person.group_name" class="text-[10px] text-base-content/40 shrink-0">{{ person.group_name }}</span>
               <div class="ml-auto flex flex-row items-center text-base-content/30">
                 <IconPin
                   v-if="person.pin_order > 0"
@@ -147,7 +168,7 @@
       <span class="text-center">{{ $t('tooltip.loading') }}</span>
     </div>
 
-    <div v-else-if="personSearch" class="sidebar-empty text-sm">
+    <div v-else-if="personSearch || personGenderFilter !== null" class="sidebar-empty text-sm">
       <span class="text-center">{{ $t('tooltip.not_found.person') }}</span>
     </div>
 
@@ -202,9 +223,22 @@
     @cancel="showReclusterMsgbox = false"
   />
 
+  <MessageBox
+    v-if="showCreateGroupDialog"
+    :title="$t('person.group.create_title')"
+    :message="$t('person.group.create_hint')"
+    :show-input="true"
+    :input-placeholder="$t('person.group.name_placeholder')"
+    :OkText="$t('person.group.create')"
+    :cancelText="$t('msgbox.cancel')"
+    @ok="createGroupFromInput"
+    @cancel="showCreateGroupDialog = false"
+  />
+
   <!-- Merge person: pick the target person to merge the selected one into -->
   <MergePersonDialog
     v-if="showMergePersonDialog && selectedPerson"
+    :initial-person-id="selectedPerson.id"
     @applied="onMergePersonApplied"
     @cancel="showMergePersonDialog = false"
   />
@@ -216,7 +250,7 @@ import PanelHeader from '@/components/PanelHeader.vue';
 import { ref, onMounted, onUnmounted, computed, nextTick, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { config, libConfig } from '@/common/config';
-import { getPersonsPage, renamePerson, deletePerson, indexFaces, cancelFaceIndex, isFaceIndexing, listenFaceIndexProgress, listenFaceIndexFinished, listenClusterProgress, resetFaces, getFaceStats, mergePersons, setPersonLocked, setPersonPinned, setPersonGender, reclusterFaces } from '@/common/api';
+import { getPersonsPage, renamePerson, deletePerson, indexFaces, cancelFaceIndex, isFaceIndexing, listenFaceIndexProgress, listenFaceIndexFinished, listenClusterProgress, resetFaces, getFaceStats, mergePersons, setPersonLocked, setPersonPinned, setPersonGender, reclusterFaces, getPersonGroups, createPersonGroup, deletePersonGroup, assignPersonGroup } from '@/common/api';
 import { useLibraryChangeRefresh } from '@/composables/useLibraryChangeRefresh';
 import { SIDEBAR, PERSON_PAGE_SIZE } from '@/common/constants';
 import {
@@ -291,6 +325,8 @@ const personSearch = ref('');
 const isPersonSearchFocused = ref(false);
 // Gender filter: null = 全部, 1 = 女生, 2 = 男生, 0 = 其他（不区分男女、未标记）
 const personGenderFilter = ref<number | null>(null);
+const personGroupFilter = ref<number | null>(null);
+const personGroups = ref<any[]>([]);
 const genderFilterOptions = [
   { value: null, labelKey: 'menu.person.gender_all' },
   { value: 1, labelKey: 'menu.person.gender_female' },
@@ -299,6 +335,14 @@ const genderFilterOptions = [
 ];
 function setGenderFilter(value: number | null) {
   personGenderFilter.value = value;
+}
+function setGroupFilter(value: number | null) {
+  personGroupFilter.value = value;
+}
+
+function groupLabel(group: any) {
+  const key = `person.group.defaults.${String(group.name).toLowerCase()}`;
+  return t(key) === key ? group.name : t(key);
 }
 
 // Disable search only for a truly empty library; never lock it on a zero-match
@@ -379,6 +423,9 @@ const showDeletePersonMsgbox = ref(false);
 const showResetFacesMsgbox = ref(false);
 const showMergePersonDialog = ref(false);
 const showReclusterMsgbox = ref(false);
+const showCreateGroupDialog = ref(false);
+let pendingGroupGender: number | null = null;
+let pendingGroupFilteredPeople = false;
 
 // more menuitems
 const getMoreMenuItems = (person: any) => {
@@ -402,6 +449,50 @@ const getMoreMenuItems = (person: any) => {
       icon: IconMerge,
       action: () => { if (selectedPerson.value) showMergePersonDialog.value = true; },
     },
+    { label: '-', action: null },
+    {
+      label: localeMsg.value.person?.gender?.menu_label || 'Gender',
+      icon: IconPerson,
+      children: [
+        {
+          label: localeMsg.value.person?.gender?.set_female || 'Mark as female',
+          selected: selectedPerson.value?.gender === 1,
+          action: () => { void clickSetPersonGender(1); },
+        },
+        {
+          label: localeMsg.value.person?.gender?.set_male || 'Mark as male',
+          selected: selectedPerson.value?.gender === 2,
+          action: () => { void clickSetPersonGender(2); },
+        },
+        {
+          label: localeMsg.value.person?.gender?.set_other || 'Mark as other',
+          selected: selectedPerson.value?.gender === 0,
+          action: () => { void clickSetPersonGender(0); },
+        },
+      ],
+    },
+    { label: '-', action: null },
+    {
+      label: localeMsg.value.person?.group?.assign || 'Group',
+      icon: IconGroup,
+      children: [
+        {
+          label: localeMsg.value.person?.group?.ungrouped || 'Ungrouped',
+          selected: !selectedPerson.value?.group_id,
+          action: () => void assignSelectedPersonGroup(null),
+        },
+        ...personGroups.value.map(group => ({
+          label: group.name,
+          selected: selectedPerson.value?.group_id === group.id,
+          action: () => void assignSelectedPersonGroup(group.id),
+        })),
+        { label: '-', action: null },
+        { label: localeMsg.value.person?.group?.create || 'Create group', action: () => startCreateGroup() },
+        ...(selectedPerson.value?.group_id && personGroups.value.find(group => group.id === selectedPerson.value.group_id && !group.is_default)
+          ? [{ label: localeMsg.value.person?.group?.delete || 'Delete group', action: () => void deleteSelectedPersonGroup() }]
+          : []),
+      ],
+    },
     { label: "-", action: null },
     {
       label: isPersonFullyLocked(selectedPerson.value)
@@ -418,55 +509,9 @@ const getMoreMenuItems = (person: any) => {
     },
   ];
 };
-    },
-    { label: "-", action: null },
-    {
-      label: localeMsg.value.menu?.person?.merge || 'Merge into…',
-      icon: IconMerge,
-      action: () => {
-        if (!selectedPerson.value) return;
-        showMergePersonDialog.value = true;
-      },
-    },
-    { label: "-", action: null },
-    {
-      label: localeMsg.value.person?.gender?.menu_label || 'Gender',
-      icon: IconPerson,
-      children: [
-        {
-          label: localeMsg.value.person?.gender?.set_female || 'Mark as female',
-          action: () => { void clickSetPersonGender(1); },
-        },
-        {
-          label: localeMsg.value.person?.gender?.set_male || 'Mark as male',
-          action: () => { void clickSetPersonGender(2); },
-        },
-        {
-          label: localeMsg.value.person?.gender?.set_other || 'Mark as other',
-          action: () => { void clickSetPersonGender(0); },
-        },
-      ],
-    },
-    { label: "-", action: null },
-    {
-      label: isPersonFullyLocked(selectedPerson.value)
-        ? localeMsg.value.menu?.person?.unlock || 'Unlock person'
-        : localeMsg.value.menu?.person?.lock || 'Lock person',
-      icon: isPersonFullyLocked(selectedPerson.value) ? IconUnlock : IconLock,
-      action: () => { void clickTogglePersonLock(); },
-    },
-    { label: "-", action: null },
-    {
-      label: localeMsg.value.menu?.person?.delete || 'Delete',
-      icon: IconTrash,
-      action: () => {
-        showDeletePersonMsgbox.value = true;
-      },
-    },
-  ];
-};
 
 onMounted(async () => {
+  await refreshPersonGroups();
   loadPersons();
   checkFaceStats();
   
@@ -503,6 +548,7 @@ onMounted(async () => {
           libConfig.person.id = null;
         }
       }
+      notifyPersonContentChanged();
     });
     checkFaceStats();
   });
@@ -518,7 +564,16 @@ onMounted(async () => {
 });
 
 function onPersonsChanged() {
-  loadPersons();
+  void refreshPersonsAfterChange();
+}
+
+async function refreshPersonsAfterChange() {
+  const currentPersonId = Number(libConfig.person?.id || 0);
+  if (!currentPersonId || Number(selectedPerson.value?.id || 0) !== currentPersonId) {
+    selectedPerson.value = null;
+  }
+  await loadPersons(true, true);
+  notifyPersonContentChanged();
 }
 
 watch(() => config.settings.personSort, () => {
@@ -539,6 +594,15 @@ watch(personSearch, () => {
 });
 
 watch(personGenderFilter, () => {
+  personLoadRequest++;
+  allPersons.value = [];
+  hasMorePersons.value = false;
+  isLoadingPersons.value = true;
+  isLoadingMorePersons.value = false;
+  void loadPersons();
+});
+
+watch(personGroupFilter, () => {
   personLoadRequest++;
   allPersons.value = [];
   hasMorePersons.value = false;
@@ -578,6 +642,7 @@ async function loadPersons(reset = true, validateSelectedPerson = false) {
       limit: PERSON_PAGE_SIZE,
       search,
       gender: personGenderFilter.value,
+      groupId: personGroupFilter.value,
       refreshSummary: validateSelectedPerson
         ? { selectedPersonId: libConfig.person?.id ?? null }
         : null,
@@ -599,7 +664,7 @@ async function loadPersons(reset = true, validateSelectedPerson = false) {
       hasMorePersons.value = page.has_more;
       // `total` is the search-filtered visible count, so the header reflects the query.
       allPersonCount.value = page.total;
-      if (allPersons.value.length > 0 && !selectedPerson.value && !selectedPersonWasFiltered) {
+      if (allPersons.value.length > 0 && !selectedPerson.value) {
         const index = allPersons.value.findIndex(p => p.id === libConfig.person?.id);
         selectPerson(allPersons.value[index >= 0 ? index : 0]);
       }
@@ -680,9 +745,16 @@ async function onMergePersonApplied(result: any) {
   showMergePersonDialog.value = false;
   const targetId = result?.target_person_id ?? null;
   const previousId = Number(libConfig.person?.id || 0);
-  await loadPersons();
+  await loadPersons(true, true);
   // The source person is gone; select the person it was merged into.
-  const next = (targetId !== null && allPersons.value.find(p => p.id === targetId)) || allPersons.value[0] || null;
+  const target = targetId !== null ? allPersons.value.find(p => p.id === targetId) : null;
+  if (!target && targetId !== null) {
+    // The target may be beyond the first page or excluded by the current gender filter.
+    selectPerson({ id: targetId, name: null });
+    notifyPersonContentChanged();
+    return;
+  }
+  const next = target || allPersons.value[0] || null;
   if (next) {
     selectPerson(next);
   } else {
@@ -713,6 +785,61 @@ async function clickSetPersonGender(gender: number) {
   }
 }
 
+async function refreshPersonGroups() {
+  const groups = await getPersonGroups();
+  if (Array.isArray(groups)) personGroups.value = groups;
+}
+
+function startCreateGroup(genderSeed: number | null = null, filteredPeople = false) {
+  pendingGroupGender = genderSeed;
+  pendingGroupFilteredPeople = filteredPeople;
+  showCreateGroupDialog.value = true;
+}
+
+async function createGroupFromInput(name: string) {
+  const group = await createPersonGroup(name, pendingGroupGender);
+  if (!group) return;
+  showCreateGroupDialog.value = false;
+  await refreshPersonGroups();
+  if (pendingGroupFilteredPeople) {
+    personGroupFilter.value = group.id;
+  } else if (selectedPerson.value && pendingGroupGender === null) {
+    await assignSelectedPersonGroup(group.id);
+  }
+  pendingGroupGender = null;
+  pendingGroupFilteredPeople = false;
+}
+
+async function createGroupFromGenderFilter() {
+  if (personGenderFilter.value === null) return;
+  startCreateGroup(personGenderFilter.value, true);
+}
+
+async function assignSelectedPersonGroup(groupId: number | null) {
+  if (!selectedPerson.value) return;
+  const personId = selectedPerson.value.id;
+  if (await assignPersonGroup(personId, groupId) === null) return;
+  const group = personGroups.value.find(item => item.id === groupId);
+  for (const person of allPersons.value) {
+    if (person.id === personId) {
+      person.group_id = groupId;
+      person.group_name = group?.name || null;
+    }
+  }
+  await refreshPersonGroups();
+  await loadPersons();
+}
+
+async function deleteSelectedPersonGroup() {
+  const groupId = selectedPerson.value?.group_id;
+  const group = personGroups.value.find(item => item.id === groupId);
+  if (!group || group.is_default) return;
+  if (await deletePersonGroup(groupId) === null) return;
+  personGroupFilter.value = personGroupFilter.value === groupId ? null : personGroupFilter.value;
+  await refreshPersonGroups();
+  await loadPersons();
+}
+
 async function clickDeletePerson() {
   if (selectedPerson.value) {
     showDeletePersonMsgbox.value = false;
@@ -740,6 +867,7 @@ async function clickDeletePerson() {
           libConfig.person.id = null;
         }
       }
+      notifyPersonContentChanged();
     }
   }
 }
